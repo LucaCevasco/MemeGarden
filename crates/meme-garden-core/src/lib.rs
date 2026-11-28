@@ -15,6 +15,7 @@ pub mod action;
 pub mod agent;
 pub mod ai;
 pub mod config;
+pub mod experiment;
 pub mod lineage;
 pub mod meme;
 pub mod metrics;

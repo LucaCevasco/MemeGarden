@@ -1,0 +1,8 @@
+cooperation-vs-selfish-low   behavior=true  equal_cost=false coop= 64 agg= 35 tie= 1 collapse= 0  coop_rate=0.64±0.09
+cooperation-vs-selfish-low   behavior=true  equal_cost=true  coop= 64 agg= 36 tie= 0 collapse= 0  coop_rate=0.64±0.09
+cooperation-vs-selfish-low   behavior=false equal_cost=false coop= 60 agg= 40 tie= 0 collapse= 0  coop_rate=0.60±0.10
+cooperation-vs-selfish-low   behavior=false equal_cost=true  coop= 49 agg= 51 tie= 0 collapse= 0  coop_rate=0.49±0.10
+cooperation-vs-selfish-mid   behavior=true  equal_cost=false coop= 72 agg= 28 tie= 0 collapse= 0  coop_rate=0.72±0.09
+cooperation-vs-selfish-mid   behavior=true  equal_cost=true  coop= 63 agg= 37 tie= 0 collapse= 0  coop_rate=0.63±0.09
+cooperation-vs-selfish-mid   behavior=false equal_cost=false coop= 52 agg= 46 tie= 2 collapse= 0  coop_rate=0.52±0.10
+cooperation-vs-selfish-mid   behavior=false equal_cost=true  coop= 43 agg= 52 tie= 5 collapse= 0  coop_rate=0.43±0.10

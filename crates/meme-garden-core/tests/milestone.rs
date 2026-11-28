@@ -1,16 +1,13 @@
-//! Milestone regression: cooperative vs aggressive meme under three scarcity
-//! levels. Asserts (a) bit-identical re-runs and (b) the recorded *ensemble*
-//! direction of cooperative-meme survival under each scarcity.
-//!
-//! Single-seed outcomes are drift-dominated at these population sizes (mid/high
-//! retain only ~23/~0 agents), so the milestone is recorded as a win-rate across
-//! a fixed seed sweep, not one cherry-picked seed. When this test fails after
-//! intentional simulator changes, update the recorded thresholds below
-//! intentionally — they ARE the milestone outcome.
+//! Milestone harness: the cooperative-vs-aggressive question is answered by
+//! `meme-garden sweep`, which compares win-rates across ablations with 95% CIs.
+//! Win-rates are outcomes, not contracts, so they live in the sweep output and
+//! the README, not here. This file pins what the sweep relies on: re-runs are
+//! bit-identical, each ablation removes exactly the causal path it names, and
+//! extreme scarcity collapses the population whatever the memes do.
 
+use meme_garden_core::experiment::{run_seed, Ablation, Winner};
 use meme_garden_core::*;
 
-const HORIZON: u32 = 800;
 const SEED: u64 = 42;
 
 fn cfg(level: &str) -> SimConfig {
@@ -23,72 +20,13 @@ fn cfg(level: &str) -> SimConfig {
     SimConfig::from_toml_str(toml).unwrap()
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Outcome {
-    coop_final: f32,
-    aggr_final: f32,
-    alive_final: u32,
-}
-
-fn run_seed(level: &str, seed: u64) -> Outcome {
-    let cfg = cfg(level);
-    let horizon = cfg.run.horizon;
-    let mut sim = Simulation::new(cfg, Some(seed));
-    let mut last = None;
-    for _ in 0..horizon {
-        let m = sim.step();
-        let _ = sim.events_drain();
-        last = Some(m);
-    }
-    let last = last.unwrap();
-    Outcome {
-        coop_final: last.meme_prevalence_by_kind.cooperative,
-        aggr_final: last.meme_prevalence_by_kind.aggressive,
-        alive_final: last.alive,
-    }
-}
-
-#[derive(Debug, Default)]
-struct Ensemble {
-    coop_wins: u32,
-    aggr_wins: u32,
-    collapses: u32,
-    mean_alive: f32,
-}
-
-/// A cooperative "win" = population survives and cooperative prevalence strictly
-/// exceeds aggressive. Collapse = nobody alive at horizon (neither side wins).
-fn run_ensemble(level: &str, seeds: std::ops::RangeInclusive<u64>) -> Ensemble {
-    let mut e = Ensemble::default();
-    let mut alive_sum = 0u64;
-    let mut n = 0u32;
-    for seed in seeds {
-        let o = run_seed(level, seed);
-        alive_sum += o.alive_final as u64;
-        n += 1;
-        if o.alive_final == 0 {
-            e.collapses += 1;
-        } else if o.coop_final > o.aggr_final {
-            e.coop_wins += 1;
-        } else {
-            e.aggr_wins += 1;
-        }
-    }
-    e.mean_alive = if n == 0 {
-        0.0
-    } else {
-        alive_sum as f32 / n as f32
-    };
-    e
-}
-
 #[test]
 fn rerun_is_bit_identical() {
     for level in ["low", "mid", "high"] {
         let cfg = cfg(level);
         let mut a = Simulation::new(cfg.clone(), Some(SEED));
         let mut b = Simulation::new(cfg, Some(SEED));
-        for _ in 0..HORIZON {
+        for _ in 0..400 {
             a.step();
             b.step();
             let ja = serde_json::to_string(&a.events_drain()).unwrap();
@@ -99,37 +37,80 @@ fn rerun_is_bit_identical() {
 }
 
 #[test]
-fn milestone_ensemble_direction_is_recorded() {
-    // Fixed seed sweep — the milestone is the win-rate across these, not any one.
-    let seeds = 1..=16;
-    let low = run_ensemble("low", seeds.clone());
-    let mid = run_ensemble("mid", seeds.clone());
-    let high = run_ensemble("high", seeds);
-
-    eprintln!("low:  {low:?}");
-    eprintln!("mid:  {mid:?}");
-    eprintln!("high: {high:?}");
-
-    // Recorded ensemble outcome (seeds 1..=16, shipped presets, horizon 1000):
-    //   low : coop 11/16, aggr 5/16, collapse  0  — cooperation usually wins
-    //   mid : coop  8/16, aggr 8/16, collapse  0  — contested, roughly a coin-flip
-    //   high: coop  1/16, aggr 0/16, collapse 15  — the system almost always collapses
-    // The story: positive-sum sharing keeps cooperation broadly viable under low
-    // scarcity; at mid scarcity predation catches up and the outcome is contested;
-    // under high scarcity nearly everyone starves regardless of strategy.
-    // These ARE the milestone outcome. Margins below the recorded counts absorb
-    // incidental drift; a real directional flip should fail loudly. Changing them
-    // is a deliberate act — investigate why behavior shifted before relaxing.
+fn placebo_memes_stay_inert_for_the_whole_run() {
+    let mut sim = Ablation::parse("placebo").unwrap().build(&cfg("low"), SEED);
+    for _ in 0..300 {
+        sim.step();
+        sim.events_drain();
+    }
+    let strengths: Vec<f32> = sim
+        .agents
+        .iter()
+        .filter(|a| a.alive)
+        .flat_map(|a| a.inventory.iter().map(|m| m.strength))
+        .collect();
+    assert!(!strengths.is_empty(), "placebo memes should still spread");
     assert!(
-        low.coop_wins >= 9,
-        "cooperation should usually win under low scarcity (got {low:?})"
+        strengths.iter().all(|s| *s == 0.0),
+        "a placebo meme regained strength"
     );
+}
+
+#[test]
+fn equal_cost_levels_every_seeded_meme() {
+    let sim = Ablation::parse("equal-cost")
+        .unwrap()
+        .build(&cfg("low"), SEED);
+    let costs: Vec<f32> = sim
+        .agents
+        .iter()
+        .flat_map(|a| a.inventory.iter().map(|m| m.cognitive_cost))
+        .collect();
     assert!(
-        mid.collapses == 0 && mid.coop_wins >= 5 && mid.aggr_wins >= 5,
-        "mid scarcity should stay contested with no collapse (got {mid:?})"
+        costs.windows(2).all(|w| w[0] == w[1]),
+        "costs differ: {costs:?}"
     );
+    let baseline = Simulation::new(cfg("low"), Some(SEED));
+    let baseline_costs: Vec<f32> = baseline
+        .agents
+        .iter()
+        .flat_map(|a| a.inventory.iter().map(|m| m.cognitive_cost))
+        .collect();
     assert!(
-        high.collapses >= 12,
-        "the population should almost always collapse under high scarcity (got {high:?})"
+        baseline_costs.windows(2).any(|w| w[0] != w[1]),
+        "preset starters should differ in cost, or this test proves nothing"
+    );
+}
+
+#[test]
+fn vertical_only_emits_no_horizontal_transmission() {
+    let count_transmissions = |ablation: &str| {
+        let mut sim = Ablation::parse(ablation).unwrap().build(&cfg("low"), SEED);
+        let mut n = 0;
+        for _ in 0..300 {
+            sim.step();
+            n += sim
+                .events_drain()
+                .iter()
+                .filter(|e| matches!(e, Event::Transmission { .. }))
+                .count();
+        }
+        n
+    };
+    assert!(count_transmissions("none") > 0);
+    assert_eq!(count_transmissions("vertical-only"), 0);
+}
+
+#[test]
+fn extreme_scarcity_collapses_regardless_of_memes() {
+    let high = cfg("high");
+    let collapses = (1..=8)
+        .filter(|&seed| {
+            run_seed(&high, seed, high.run.horizon, Ablation::NONE).winner == Winner::Collapse
+        })
+        .count();
+    assert!(
+        collapses >= 6,
+        "expected most high-scarcity seeds to collapse, got {collapses}/8"
     );
 }

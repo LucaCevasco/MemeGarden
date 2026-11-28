@@ -53,6 +53,28 @@ enum Cmd {
         #[arg(long)]
         run_id: Option<String>,
     },
+    /// Run a seed ensemble under each ablation and print win-rates with 95% CIs.
+    #[command(group = ArgGroup::new("source").required(false).args(["config", "preset"]))]
+    Sweep {
+        #[arg(long, default_value = "configs/default.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        preset: Option<String>,
+        /// Number of seeds, starting at --seed-start.
+        #[arg(long, default_value_t = 100)]
+        seeds: u64,
+        #[arg(long, default_value_t = 1)]
+        seed_start: u64,
+        #[arg(long)]
+        ticks: Option<u32>,
+        /// Ablation sets to compare, e.g. `none`, `placebo+equal-cost`, `vertical-only`.
+        #[arg(
+            long,
+            value_delimiter = ',',
+            default_value = "none,placebo,equal-cost,placebo+equal-cost,vertical-only"
+        )]
+        ablation: Vec<String>,
+    },
     /// List shipped preset configs under configs/presets/.
     ListPresets,
     /// Re-emit metrics from a finished run into an alternative shape.
@@ -105,6 +127,20 @@ fn main() -> Result<()> {
             ticks,
             run_id,
         } => run_headless(config, preset, seed, ticks, run_id),
+        Cmd::Sweep {
+            config,
+            preset,
+            seeds,
+            seed_start,
+            ticks,
+            ablation,
+        } => sweep(
+            config,
+            preset,
+            seed_start..seed_start + seeds,
+            ticks,
+            &ablation,
+        ),
         Cmd::ListPresets => list_presets(),
         Cmd::Export { run_dir, to } => export_cmd(run_dir, to),
         Cmd::Analyze { run_dir } => analyze_cmd(run_dir),
@@ -193,6 +229,75 @@ fn run_headless(
     runner::run_to_horizon(&mut sim, &mut writer, horizon, &run_id)?;
     writer.finalize()?;
     eprintln!("wrote runs/{run_id}/");
+    Ok(())
+}
+
+fn sweep(
+    config: PathBuf,
+    preset: Option<String>,
+    seeds: std::ops::Range<u64>,
+    ticks: Option<u32>,
+    ablations: &[String],
+) -> Result<()> {
+    use meme_garden_core::experiment::{run_seed, Ablation, Ensemble};
+
+    let (cfg, short_name) = resolve_config(config, preset)?;
+    cfg.validate().with_context(|| "validating config")?;
+    let horizon = ticks.unwrap_or(cfg.run.horizon);
+    let ablations = ablations
+        .iter()
+        .map(|s| Ablation::parse(s).map_err(|e| anyhow!(e)))
+        .collect::<Result<Vec<_>>>()?;
+    let seeds: Vec<u64> = seeds.collect();
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+
+    println!(
+        "{short_name}: {} seeds ({}..={}), horizon {horizon}",
+        seeds.len(),
+        seeds.first().copied().unwrap_or(0),
+        seeds.last().copied().unwrap_or(0)
+    );
+    println!(
+        "| ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | mean alive |"
+    );
+    println!("|---|---|---|---|---|---|---|---|");
+    for ablation in ablations {
+        // Each seed is an independent deterministic run, so worker count changes
+        // wall time only; chunks are joined back in seed order.
+        let chunk = seeds.len().div_ceil(workers).max(1);
+        let outcomes: Vec<_> = std::thread::scope(|s| {
+            let handles: Vec<_> = seeds
+                .chunks(chunk)
+                .map(|part| {
+                    let cfg = &cfg;
+                    s.spawn(move || {
+                        part.iter()
+                            .map(|&seed| run_seed(cfg, seed, horizon, ablation))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().expect("sweep worker panicked"))
+                .collect()
+        });
+        let e = Ensemble::from_outcomes(&outcomes);
+        let (p, lo, hi) = e.cooperative_share();
+        println!(
+            "| {} | {} | {} | {} | {} | {:.2} [{:.2}, {:.2}] | {:+.3} | {:.1} |",
+            ablation.label(),
+            e.cooperative,
+            e.aggressive,
+            e.tie,
+            e.collapse,
+            p,
+            lo,
+            hi,
+            e.mean_gap,
+            e.mean_alive
+        );
+    }
     Ok(())
 }
 
