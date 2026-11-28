@@ -5,7 +5,7 @@
 //! bit-identical, each ablation removes exactly the causal path it names, and
 //! extreme scarcity collapses the population whatever the memes do.
 
-use meme_garden_core::experiment::{run_seed, Ablation, Winner};
+use meme_garden_core::experiment::{run_seed, Ablation, Ensemble};
 use meme_garden_core::*;
 
 const SEED: u64 = 42;
@@ -102,15 +102,14 @@ fn vertical_only_emits_no_horizontal_transmission() {
 }
 
 #[test]
-fn extreme_scarcity_collapses_regardless_of_memes() {
+fn extreme_scarcity_crashes_the_population_regardless_of_memes() {
     let high = cfg("high");
-    let collapses = (1..=8)
-        .filter(|&seed| {
-            run_seed(&high, seed, high.run.horizon, Ablation::NONE).winner == Winner::Collapse
-        })
-        .count();
+    let outcomes: Vec<_> = (1..=8)
+        .map(|seed| run_seed(&high, seed, high.run.horizon, Ablation::NONE))
+        .collect();
+    let mean_alive = Ensemble::from_outcomes(&outcomes).mean_alive;
     assert!(
-        collapses >= 6,
-        "expected most high-scarcity seeds to collapse, got {collapses}/8"
+        mean_alive < 0.05 * high.agents.count as f32,
+        "high scarcity should leave under 5% of the founders alive, got mean {mean_alive}"
     );
 }

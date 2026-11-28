@@ -10,7 +10,7 @@ use crate::meme::{MemeId, MemeKind};
 use crate::metrics::{
     shannon_diversity, top1_fraction, ClusterEntry, DeathCause, Event, ExtinctionScope, Metrics,
 };
-use crate::policy::{compute_action, NeighborInfo, Perception};
+use crate::policy::{compute_action, selects, Decision, NeighborInfo, Perception, Stance};
 use crate::rng::SimRng;
 use crate::starters;
 
@@ -285,9 +285,10 @@ impl Simulation {
     /// Phase order is part of the determinism contract; reordering changes outputs.
     pub fn step(&mut self) -> Metrics {
         let perceptions = self.perception_phase();
-        let actions = self.policy_phase(&perceptions);
-        let mut deaths = self.action_phase(&perceptions, &actions);
-        let (transmissions, mutations) = self.transmission_phase();
+        let decisions = self.policy_phase(&perceptions);
+        let stances: Vec<Stance> = decisions.iter().map(|d| d.stance).collect();
+        let mut deaths = self.action_phase(&perceptions, &decisions, &stances);
+        let (transmissions, mutations) = self.transmission_phase(&stances);
         let births = self.reproduction_phase(&perceptions);
         deaths += self.death_phase();
         self.world_maintenance_phase();
@@ -331,33 +332,10 @@ impl Simulation {
                 }
             }
 
-            // Neighbors within Chebyshev radius 4. Stable order: ascending AgentId.
             for b in &self.agents {
-                if b.id == a.id || !b.alive {
-                    continue;
+                if b.id != a.id && b.alive && crate::policy::in_range(a.position, b.position) {
+                    p.neighbors.push(self.neighbor_info(a, b));
                 }
-                let dx = (b.position.x - a.position.x).abs();
-                let dy = (b.position.y - a.position.y).abs();
-                if dx > 4 || dy > 4 {
-                    continue;
-                }
-                let trust = a.trust_of(b.id);
-                let high_energy = b.energy >= self.config.agents.max_energy * 0.75;
-                let low_energy = b.energy <= self.config.agents.starting_energy * 0.5;
-                let shares_meme = a
-                    .inventory
-                    .iter()
-                    .any(|am| b.inventory.iter().any(|bm| bm.kind == am.kind));
-                p.neighbors.push(NeighborInfo {
-                    id: b.id,
-                    position: b.position,
-                    energy: b.energy,
-                    trust,
-                    is_kin: false, // Kin tracking is post-MVP; flagged false for now.
-                    shares_meme,
-                    high_energy,
-                    low_energy,
-                });
             }
 
             p.hungry = a.energy < self.config.agents.starting_energy * 0.5;
@@ -371,7 +349,63 @@ impl Simulation {
         out
     }
 
-    fn policy_phase(&mut self, perceptions: &[Perception]) -> Vec<Action> {
+    /// How `viewer` sees `other`. Shared by perception and transmission so a
+    /// selector means the same thing in both phases.
+    fn neighbor_info(&self, viewer: &Agent, other: &Agent) -> NeighborInfo {
+        let trust = viewer.trust_of(other.id);
+        let shares_kind = viewer
+            .inventory
+            .iter()
+            .any(|vm| other.inventory.iter().any(|om| om.kind == vm.kind));
+        NeighborInfo {
+            id: other.id,
+            position: other.position,
+            energy: other.energy,
+            ally: trust > 0.0 || (trust == 0.0 && shares_kind),
+            is_kin: viewer.is_kin(other),
+            high_energy: other.energy >= self.config.agents.max_energy * 0.75,
+            low_energy: other.energy <= self.config.agents.starting_energy * 0.5,
+        }
+    }
+
+    /// Probability that `dst` adopts `meme` from `src` this tick. Push
+    /// transmission and pull imitation both go through here, so `base_rate = 0`
+    /// closes every horizontal channel.
+    fn adoption_probability(
+        &self,
+        src: usize,
+        dst: usize,
+        meme: &crate::meme::Meme,
+        stances: &[Stance],
+    ) -> f32 {
+        let cfg = &self.config.transmission;
+        let mut p = cfg.base_rate * meme.transmissibility * self.agents[dst].social_copying_bias;
+        if p <= 0.0 {
+            return 0.0;
+        }
+        if self.is_top_quartile_energy(src) {
+            p += cfg.prestige_boost;
+        }
+        if let Some((sel, s)) = stances[src].broadcast {
+            if selects(
+                sel,
+                &self.neighbor_info(&self.agents[src], &self.agents[dst]),
+            ) {
+                p *= 1.0 + s;
+            }
+        }
+        if let Some((sel, s)) = stances[dst].refuse {
+            if selects(
+                sel,
+                &self.neighbor_info(&self.agents[dst], &self.agents[src]),
+            ) {
+                p *= 1.0 - s;
+            }
+        }
+        p.clamp(0.0, 1.0)
+    }
+
+    fn policy_phase(&mut self, perceptions: &[Perception]) -> Vec<Decision> {
         let mut out = Vec::with_capacity(self.agents.len());
         // why: indexing both `self.agents` (mut borrow target via &mut self.rng)
         // and `perceptions` (immut borrow) in lockstep — can't use a single
@@ -379,7 +413,7 @@ impl Simulation {
         #[allow(clippy::needless_range_loop)]
         for i in 0..self.agents.len() {
             if !self.agents[i].alive {
-                out.push(Action::Idle);
+                out.push(Decision::default());
                 continue;
             }
             let action = compute_action(
@@ -399,7 +433,12 @@ impl Simulation {
     ///
     /// Returns the number of deaths attributable to this phase (starvation and
     /// combat).
-    fn action_phase(&mut self, perceptions: &[Perception], actions: &[Action]) -> u32 {
+    fn action_phase(
+        &mut self,
+        perceptions: &[Perception],
+        decisions: &[Decision],
+        stances: &[Stance],
+    ) -> u32 {
         let mut deaths = 0;
         let metabolism = self.config.agents.metabolism;
         let max_energy = self.config.agents.max_energy;
@@ -436,7 +475,7 @@ impl Simulation {
                 continue;
             }
 
-            match actions[i] {
+            match decisions[i].action {
                 Action::Move(dir) => {
                     let (dx, dy) = dir.delta();
                     let nx = self.agents[i].position.x + dx;
@@ -543,7 +582,10 @@ impl Simulation {
                                         .any(|mine| mine.kind == m.kind)
                                 })
                                 .cloned();
-                            if let Some(mut m) = pick {
+                            let adopt = pick
+                                .as_ref()
+                                .map_or(0.0, |m| self.adoption_probability(j, i, m, stances));
+                            if let Some(mut m) = pick.filter(|_| self.rng.gen_bool(adopt)) {
                                 m.id = MemeId(self.next_meme_id);
                                 self.next_meme_id += 1;
                                 m.lineage_id = self.lineage.add(
@@ -556,6 +598,7 @@ impl Simulation {
                         }
                     }
                 }
+                Action::Signal(target, delta) => self.agents[i].adjust_trust(target, delta),
                 Action::Idle => {}
             }
         }
@@ -564,11 +607,9 @@ impl Simulation {
     }
 
     /// Returns (transmissions_count, mutations_count) attributable to this phase.
-    fn transmission_phase(&mut self) -> (u32, u32) {
+    fn transmission_phase(&mut self, stances: &[Stance]) -> (u32, u32) {
         let mut transmissions = 0;
         let mut mutations = 0;
-        let base_rate = self.config.transmission.base_rate;
-        let prestige_boost = self.config.transmission.prestige_boost;
 
         for i in 0..self.agents.len() {
             if !self.agents[i].alive || self.agents[i].inventory.is_empty() {
@@ -578,33 +619,22 @@ impl Simulation {
             let inv = self.agents[i].inventory.clone();
             let i_pos = self.agents[i].position;
             let i_id = self.agents[i].id;
-
-            // Determine if this agent is "high-prestige" (top quartile energy among living).
-            let prestige = self.is_top_quartile_energy(i);
+            let neighbors: Vec<usize> = self
+                .agents
+                .iter()
+                .enumerate()
+                .filter(|(j, b)| *j != i && b.alive && crate::policy::adjacent(i_pos, b.position))
+                .map(|(j, _)| j)
+                .collect();
 
             for meme in &inv {
-                // For each adjacent neighbor, roll transmission.
-                let neighbors: Vec<(usize, AgentId)> = self
-                    .agents
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, b)| {
-                        *j != i && b.alive && crate::policy::adjacent(i_pos, b.position)
-                    })
-                    .map(|(j, b)| (j, b.id))
-                    .collect();
-
-                for (j, _nid) in neighbors {
+                for &j in &neighbors {
                     // Same-kind dup is rejected later by try_acquire (Skipped);
                     // we keep a fast path here to avoid wasting an RNG roll.
                     if self.agents[j].inventory.iter().any(|m| m.kind == meme.kind) {
                         continue;
                     }
-                    let mut p =
-                        base_rate * meme.transmissibility * self.agents[j].social_copying_bias;
-                    if prestige {
-                        p = (p + prestige_boost).clamp(0.0, 1.0);
-                    }
+                    let p = self.adoption_probability(i, j, meme, stances);
                     if !self.rng.gen_bool(p) {
                         continue;
                     }
@@ -771,6 +801,7 @@ impl Simulation {
                 }
             }
             child.traits = inherited_traits;
+            child.parents = Some([self.agents[i].id, self.agents[j].id]);
             child.social_copying_bias =
                 (self.agents[i].social_copying_bias + self.agents[j].social_copying_bias) * 0.5;
 
