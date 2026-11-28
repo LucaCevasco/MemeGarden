@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use smallvec::{smallvec, SmallVec};
 
 use crate::action::Action;
-use crate::agent::{Agent, AgentId, AgentMemory, AgentTrait, Position};
+use crate::agent::{Agent, AgentId, AgentTrait, Position};
 use crate::config::SimConfig;
 use crate::lineage::{LineageGraph, LineageId, LineageOrigin};
 use crate::meme::{MemeId, MemeKind};
@@ -362,7 +362,6 @@ impl Simulation {
 
             p.hungry = a.energy < self.config.agents.starting_energy * 0.5;
             p.attacked_recently = a
-                .memory
                 .last_attacked_tick
                 .map(|t| self.tick.saturating_sub(t) < 10)
                 .unwrap_or(false);
@@ -495,8 +494,7 @@ impl Simulation {
                             self.agents[i].energy =
                                 (self.agents[i].energy + stolen).min(max_energy);
                             let attacker = self.agents[i].id;
-                            self.agents[j].memory.last_attacker = Some(attacker);
-                            self.agents[j].memory.last_attacked_tick = Some(self.tick);
+                            self.agents[j].last_attacked_tick = Some(self.tick);
                             self.agents[j].adjust_trust(attacker, -0.30);
                             if self.agents[j].energy <= 0.0 {
                                 self.agents[j].energy = 0.0;
@@ -773,7 +771,6 @@ impl Simulation {
                 }
             }
             child.traits = inherited_traits;
-            child.memory = AgentMemory::default();
             child.social_copying_bias =
                 (self.agents[i].social_copying_bias + self.agents[j].social_copying_bias) * 0.5;
 

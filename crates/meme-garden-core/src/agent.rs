@@ -51,13 +51,6 @@ impl AgentTrait {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct AgentMemory {
-    pub last_attacker: Option<AgentId>,
-    pub last_attacked_tick: Option<u64>,
-    pub saw_agent_gain_energy: Option<AgentId>,
-}
-
 pub type TrustMap = SmallVec<[(AgentId, f32); 8]>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,7 +62,7 @@ pub struct Agent {
     pub alive: bool,
     pub social_copying_bias: f32,
     pub traits: SmallVec<[AgentTrait; 4]>,
-    pub memory: AgentMemory,
+    pub last_attacked_tick: Option<u64>,
     pub trust: TrustMap,
     pub inventory: Vec<Meme>,
 }
@@ -84,7 +77,7 @@ impl Agent {
             alive: true,
             social_copying_bias: 0.5,
             traits: SmallVec::new(),
-            memory: AgentMemory::default(),
+            last_attacked_tick: None,
             trust: TrustMap::new(),
             inventory: Vec::new(),
         }
