@@ -186,3 +186,15 @@ pub struct Meme {
     #[serde(default)]
     pub acquired_via: Channel,
 }
+
+impl Meme {
+    /// Same heritable behavior, ignoring identity, lineage, and channel.
+    pub fn same_strain(&self, other: &Meme) -> bool {
+        self.kind == other.kind
+            && self.trigger == other.trigger
+            && self.target == other.target
+            && self.effect == other.effect
+            && self.strength == other.strength
+            && self.transmissibility == other.transmissibility
+    }
+}

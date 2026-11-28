@@ -22,6 +22,8 @@ pub enum ConfigError {
     UnknownStarterMeme(String),
     #[error("invalid scarcity level: '{0}' (expected one of low, mid, high, custom)")]
     InvalidScarcityLevel(String),
+    #[error("bad override '{0}' (expected section.key=value naming an existing key)")]
+    BadOverride(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,6 +97,11 @@ pub struct TransmissionConfig {
     pub social_copying_bias_mean: f32,
     pub social_copying_bias_std: f32,
     pub prestige_boost: f32,
+    /// Chance that an incoming variant displaces a resident meme of the same
+    /// kind. Without it a host is immune to every strain of a kind it already
+    /// carries, and traits like transmissibility can't be selected within a kind.
+    #[serde(default)]
+    pub superinfection: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +111,14 @@ pub struct MutationConfig {
     /// Max ± delta on `transmissibility` when a mutation picks that field.
     #[serde(default)]
     pub transmissibility_jitter_max: f32,
+    /// Multiplies every meme's per-copy `mutation_rate`. Turnover is slow at
+    /// these population sizes, so evolution experiments raise it.
+    #[serde(default = "default_rate_scale")]
+    pub rate_scale: f32,
+}
+
+fn default_rate_scale() -> f32 {
+    1.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,6 +227,29 @@ impl SimConfig {
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
         let text = std::fs::read_to_string(path)?;
         Self::from_toml_str(&text)
+    }
+
+    /// Return a copy with one `section.key=value` assignment applied. The key
+    /// must already exist, so a typo fails instead of being ignored.
+    pub fn with_override(&self, assignment: &str) -> Result<Self, ConfigError> {
+        let bad = || ConfigError::BadOverride(assignment.to_string());
+        let (path, raw) = assignment.split_once('=').ok_or_else(bad)?;
+        let value = toml::from_str::<toml::Table>(&format!("v = {}", raw.trim()))
+            .map_err(|_| bad())?
+            .remove("v")
+            .ok_or_else(bad)?;
+        let mut doc = toml::Table::try_from(self)?;
+        let mut keys = path.trim().split('.').peekable();
+        let mut table = &mut doc;
+        while let Some(key) = keys.next() {
+            let slot = table.get_mut(key).ok_or_else(bad)?;
+            if keys.peek().is_none() {
+                *slot = value;
+                break;
+            }
+            table = slot.as_table_mut().ok_or_else(bad)?;
+        }
+        Ok(toml::Value::Table(doc).try_into()?)
     }
 
     pub fn to_toml_string(&self) -> Result<String, ConfigError> {
@@ -451,11 +489,14 @@ impl From<LegacySimConfig> for SimConfig {
                 social_copying_bias_mean: 0.5,
                 social_copying_bias_std: 0.15,
                 prestige_boost: 0.10,
+
+                superinfection: 0.0,
             },
             mutation: MutationConfig {
                 strength_jitter_max: 0.10,
                 enum_swap_probability: 0.20,
                 transmissibility_jitter_max: 0.0,
+                rate_scale: 1.0,
             },
             conflict: ConflictConfig::default_value(),
             reproduction: ReproductionConfig {

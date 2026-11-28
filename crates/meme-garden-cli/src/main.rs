@@ -74,6 +74,9 @@ enum Cmd {
             default_value = "none,placebo,equal-cost,placebo+equal-cost,vertical-only"
         )]
         ablation: Vec<String>,
+        /// Override a config key for every run, e.g. `--set cognition.contagion_cost=0.2`.
+        #[arg(long = "set")]
+        overrides: Vec<String>,
     },
     /// List shipped preset configs under configs/presets/.
     ListPresets,
@@ -134,12 +137,14 @@ fn main() -> Result<()> {
             seed_start,
             ticks,
             ablation,
+            overrides,
         } => sweep(
             config,
             preset,
             seed_start..seed_start + seeds,
             ticks,
             &ablation,
+            &overrides,
         ),
         Cmd::ListPresets => list_presets(),
         Cmd::Export { run_dir, to } => export_cmd(run_dir, to),
@@ -238,10 +243,14 @@ fn sweep(
     seeds: std::ops::Range<u64>,
     ticks: Option<u32>,
     ablations: &[String],
+    overrides: &[String],
 ) -> Result<()> {
     use meme_garden_core::experiment::{run_seed, Ablation, Ensemble};
 
-    let (cfg, short_name) = resolve_config(config, preset)?;
+    let (mut cfg, short_name) = resolve_config(config, preset)?;
+    for o in overrides {
+        cfg = cfg.with_override(o)?;
+    }
     cfg.validate().with_context(|| "validating config")?;
     let horizon = ticks.unwrap_or(cfg.run.horizon);
     let ablations = ablations
@@ -251,6 +260,9 @@ fn sweep(
     let seeds: Vec<u64> = seeds.collect();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
 
+    if !overrides.is_empty() {
+        println!("overrides: {}", overrides.join(" "));
+    }
     println!(
         "{short_name}: {} seeds ({}..={}), horizon {horizon}",
         seeds.len(),

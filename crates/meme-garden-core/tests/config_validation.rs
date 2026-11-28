@@ -94,3 +94,21 @@ fn legacy_config_adapts() {
     assert_eq!(cfg.memes.seed[0].name, "share_with_allies");
     cfg.validate().expect("adapted config should validate");
 }
+
+#[test]
+fn with_override_sets_existing_keys_and_rejects_typos() {
+    let cfg = SimConfig::from_toml_str(include_str!(
+        "../../../configs/presets/cooperation-vs-selfish-low.toml"
+    ))
+    .unwrap();
+    let changed = cfg
+        .with_override("cognition.contagion_cost=0.2")
+        .unwrap()
+        .with_override("run.horizon = 50")
+        .unwrap();
+    assert_eq!(changed.cognition.contagion_cost, 0.2);
+    assert_eq!(changed.run.horizon, 50);
+    assert!(cfg.with_override("cognition.contagoin_cost=0.2").is_err());
+    assert!(cfg.with_override("cognition.contagion_cost").is_err());
+    assert!(cfg.with_override("run.horizon=\"soon\"").is_err());
+}

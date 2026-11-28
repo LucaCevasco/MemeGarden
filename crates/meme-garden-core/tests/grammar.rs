@@ -263,3 +263,47 @@ fn refuse_stance_blocks_adoption_from_strangers() {
     assert!(adoptions_with_listener_meme(refuse(0.0)) > 10);
     assert_eq!(adoptions_with_listener_meme(refuse(1.0)), 0);
 }
+
+/// Two adjacent agents carrying different strains of the cooperative meme.
+/// Returns whether the listener ever ends up carrying the speaker's strain.
+fn listener_catches_speaker_strain(superinfection: f32) -> bool {
+    let mut cfg = cfg();
+    cfg.world.width = 2;
+    cfg.world.height = 1;
+    cfg.agents.count = 2;
+    cfg.agents.metabolism = 0.0;
+    cfg.agents.starting_energy = 50.0;
+    cfg.food.initial_density = 0.0;
+    cfg.food.regrowth_rate = 0.0;
+    cfg.reproduction.energy_threshold = 1000.0;
+    cfg.memes.seed.clear();
+    cfg.transmission.base_rate = 1.0;
+    cfg.transmission.superinfection = superinfection;
+    cfg.mutation.rate_scale = 0.0;
+    cfg.cognition.contagion_cost = 0.0;
+    cfg.agents.initial_traits_dist = [0.0, 1.0, 0.0, 0.0];
+    let mut sim = Simulation::new(cfg, Some(11));
+    sim.agents[0].position = Position::new(0, 0);
+    sim.agents[1].position = Position::new(1, 0);
+    let mut speaker = starters::share_with_allies();
+    speaker.transmissibility = 0.9;
+    speaker.cognitive_cost = 0.0;
+    let mut listener = speaker.clone();
+    listener.transmissibility = 0.0;
+    sim.agents[0].inventory = vec![speaker];
+    sim.agents[1].inventory = vec![listener];
+    (0..200).any(|_| {
+        sim.step();
+        sim.events_drain();
+        sim.agents[1]
+            .inventory
+            .iter()
+            .any(|m| m.transmissibility == 0.9)
+    })
+}
+
+#[test]
+fn superinfection_lets_a_new_strain_displace_the_resident() {
+    assert!(!listener_catches_speaker_strain(0.0));
+    assert!(listener_catches_speaker_strain(1.0));
+}

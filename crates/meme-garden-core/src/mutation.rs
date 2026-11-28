@@ -195,6 +195,7 @@ mod tests {
             strength_jitter_max: max,
             enum_swap_probability: swap,
             transmissibility_jitter_max: 0.0,
+            rate_scale: 1.0,
         }
     }
 

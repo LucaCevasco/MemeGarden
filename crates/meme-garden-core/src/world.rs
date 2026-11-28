@@ -208,14 +208,29 @@ impl Simulation {
     /// Acquisition is the only path memes enter inventories, so conflict resolution
     /// lives in `try_acquire` and nowhere else.
     fn try_acquire(&mut self, agent_idx: usize, new_meme: crate::meme::Meme) -> AcquireOutcome {
-        // Already carry this exact kind? Same-direction same-kind memes don't
-        // duplicate (imitation already filters; this guards transmission too).
-        if self.agents[agent_idx]
+        // One meme per kind. A different strain of a carried kind displaces
+        // the resident with probability `superinfection`.
+        if let Some(k) = self.agents[agent_idx]
             .inventory
             .iter()
-            .any(|m| m.kind == new_meme.kind)
+            .position(|m| m.kind == new_meme.kind)
         {
-            return AcquireOutcome::Skipped;
+            let resident = &self.agents[agent_idx].inventory[k];
+            if resident.same_strain(&new_meme)
+                || !self.rng.gen_bool(self.config.transmission.superinfection)
+            {
+                return AcquireOutcome::Skipped;
+            }
+            let old = resident.id;
+            let agent = self.agents[agent_idx].id;
+            self.pending_events.push(Event::MemeReplaced {
+                tick: self.tick,
+                agent,
+                old,
+                new: new_meme.id,
+            });
+            self.agents[agent_idx].inventory[k] = new_meme;
+            return AcquireOutcome::Replaced;
         }
 
         // Find a conflicting existing meme.
@@ -367,7 +382,10 @@ impl Simulation {
             .lineage
             .add(smallvec![meme.lineage_id], self.tick, channel.into());
         copy.acquired_via = channel;
-        if self.rng.gen_bool(copy.mutation_rate) {
+        if self
+            .rng
+            .gen_bool(copy.mutation_rate * self.config.mutation.rate_scale)
+        {
             let outcome =
                 crate::mutation::mutate_in_place(&mut copy, &mut self.rng, &self.config.mutation);
             if let (true, Some(field)) = (outcome.mutated, outcome.field) {
@@ -660,6 +678,7 @@ impl Simulation {
     /// Returns the number of memes pushed to neighbors.
     fn transmission_phase(&mut self, stances: &[Stance]) -> u32 {
         let mut transmissions = 0;
+        let superinfection = self.config.transmission.superinfection;
 
         for i in self.shuffled_indices() {
             if !self.agents[i].alive || self.agents[i].inventory.is_empty() {
@@ -679,9 +698,10 @@ impl Simulation {
 
             for meme in &inv {
                 for &j in &neighbors {
-                    // Same-kind dup is rejected later by try_acquire (Skipped);
-                    // we keep a fast path here to avoid wasting an RNG roll.
-                    if self.agents[j].inventory.iter().any(|m| m.kind == meme.kind) {
+                    let blocked = self.agents[j].inventory.iter().any(|m| {
+                        m.kind == meme.kind && (superinfection <= 0.0 || m.same_strain(meme))
+                    });
+                    if blocked {
                         continue;
                     }
                     let p = self.adoption_probability(i, j, meme, stances);
@@ -1272,11 +1292,14 @@ mod tests {
                 social_copying_bias_mean: 0.5,
                 social_copying_bias_std: 0.0,
                 prestige_boost: 0.10,
+
+                superinfection: 0.0,
             },
             mutation: MutationConfig {
                 strength_jitter_max: 0.1,
                 enum_swap_probability: 0.2,
                 transmissibility_jitter_max: 0.0,
+                rate_scale: 1.0,
             },
             conflict: ConflictConfig {
                 recombine_share: 0.20,
