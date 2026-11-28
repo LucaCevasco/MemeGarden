@@ -35,16 +35,20 @@ level = "custom"            # "low" | "mid" | "high" | "custom"
 
 [cognition]
 inventory_cap = 8           # u32, max memes per agent; > 0
+contagion_cost = 0.05       # f32, ≥ 0; energy per tick per meme per unit of transmissibility (default 0)
 
 [transmission]
 base_rate                = 0.45  # f32 in [0,1]; multiplied by meme.transmissibility
 social_copying_bias_mean = 0.5   # f32 in [0,1]; per-agent gaussian draw mean
 social_copying_bias_std  = 0.15  # f32, ≥ 0
 prestige_boost           = 0.10  # f32, additive bonus when carrier energy is top-quartile
+superinfection           = 0.0   # f32 in [0,1]; chance a different same-kind strain displaces the resident (default 0)
 
 [mutation]
 strength_jitter_max   = 0.10  # f32, ≥ 0; max single-step Δ on strength
 enum_swap_probability = 0.20  # f32 in [0,1]; per-mutation chance to swap an enum field
+transmissibility_jitter_max = 0.05  # f32, ≥ 0; max single-step Δ on transmissibility (default 0)
+rate_scale = 1.0              # f32, ≥ 0; multiplies every meme's per-copy mutation_rate (default 1)
 
 [conflict]
 recombine_share = 0.20  # f32 in [0,1]; fraction of contested acquires that recombine

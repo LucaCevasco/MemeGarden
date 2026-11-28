@@ -1,6 +1,19 @@
 <!--
 Sync Impact Report
 ==================
+Version change: 1.0.0 → 1.1.0 (2026-11-28)
+Bump rationale: Principle III now allows a per-tick permutation drawn from
+`SimRng` in addition to `AgentId` order. Processing in fixed id order let low ids
+eat, share, and strike first every tick, which biased every experiment. A seeded
+permutation is still fully deterministic, and code that complied with 1.0.0 still
+complies, so this is MINOR.
+Principle IV: memes now also carry `acquired_via` (a finite channel enum) and
+`transmissibility` may mutate. Both stay inside the bounded symbolic grammar, so
+the principle text is unchanged.
+Propagated to: CLAUDE.md invariant 3, README.md principles list.
+
+Previous report (1.0.0)
+-----------------------
 Version change: (template, unfilled) → 1.0.0
 Bump rationale: Initial ratification. The prior file was the unfilled template; this is the first concrete constitution, so MAJOR=1.
 
@@ -64,9 +77,11 @@ analysts without polluting the hot loop.
 
 ### III. Stable Iteration Order
 
-Agents MUST be processed in `AgentId` order. Any per-tick traversal of agents, memes,
-or other simulation state MUST use a deterministically ordered container, OR sort
-before iterating. `HashMap`-style iteration over simulation state in the hot path is
+Agents MUST be processed either in `AgentId` order or in a permutation drawn from
+`SimRng` for that tick. Phases where processing order changes outcomes (who eats,
+shares, strikes, or breeds first) SHOULD use the permutation so no id is favored.
+Any per-tick traversal of agents, memes, or other simulation state MUST use a
+deterministically ordered container, OR sort before iterating. `HashMap`-style iteration over simulation state in the hot path is
 prohibited. New collections introduced into the hot path MUST document their ordering
 guarantee.
 
@@ -176,4 +191,4 @@ agents and contributors working day-to-day in the repo; this constitution is the
 authoritative source of *binding rules*. CLAUDE.md is expected to mirror the
 spirit of the principles here, but if the two disagree, this file governs.
 
-**Version**: 1.0.0 | **Ratified**: 2026-05-19 | **Last Amended**: 2026-05-19
+**Version**: 1.1.0 | **Ratified**: 2026-05-19 | **Last Amended**: 2026-11-28

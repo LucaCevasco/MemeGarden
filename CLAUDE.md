@@ -8,7 +8,8 @@ This file orients Claude Code (and any compatible agent) before it edits code he
 - Two crates:
   - `crates/meme-garden-core` — pure simulation engine, no I/O beyond config parsing.
   - `crates/meme-garden-cli` — `clap` CLI with a `ratatui` TUI and a headless CSV runner.
-- Current iteration is a **boilerplate + tiny POC**: agents move/eat on a grid, one transmissible meme (`SharerNorm`). The rest of the design lives in docs and is intentionally not implemented yet.
+- Every meme field drives behavior (trigger, target, effect, strength), memes record how they were acquired (`Channel`), and transmissibility can evolve against `cognition.contagion_cost`.
+- Outcome claims come from `meme-garden sweep`, which runs seed ensembles under ablations (`placebo`, `equal-cost`, `vertical-only`) with 95% Wilson intervals. `experiment.rs` owns that logic.
 
 ## Commands
 
@@ -17,13 +18,19 @@ cargo check --workspace
 cargo test --workspace
 cargo run -p meme-garden-cli -- run --seed 42
 cargo run -p meme-garden-cli -- headless --seed 42 --ticks 500
+cargo run --release -p meme-garden-cli -- sweep --preset cooperation-vs-selfish-low --seeds 100
+scripts/sweep-matrix.sh 100      # every preset under the ablation matrix
+scripts/parasite-sweep.sh 100    # contagion cost vs. evolved transmissibility
 ```
+
+A single seed is drift. Report win-rates from `sweep`, never from one run, and
+compare against the `placebo+equal-cost` null model, which must land near 0.5.
 
 ## Invariants (do not violate)
 
 1. **Determinism is sacred.** All randomness in `meme-garden-core` flows through `rng::SimRng`. Never call `rand::thread_rng()`, `std::time::*`, or any nondeterministic source inside the core. Same seed must produce a bit-identical metrics stream — the test in `world.rs::tests::same_seed_same_metrics` enforces this.
 2. **Core has no terminal/IO concerns.** TUI, stdout, env vars, file system writes belong in `meme-garden-cli`. Config parsing is the only file I/O allowed in core.
-3. **Stable iteration order.** Agents are processed in `AgentId` order. Don't introduce `HashMap` iteration over agents in the hot path without sorting.
+3. **Stable iteration order.** Agents are processed in `AgentId` order or in a per-tick permutation from `SimRng` via `Simulation::shuffled_indices` (action, transmission, and reproduction use the permutation so low ids don't act first). Don't introduce `HashMap` iteration over agents in the hot path without sorting.
 4. **No real AI deps in core.** The `ai` module ships traits + a `NoopProvider` only. When a real provider is added later, it lives in a separate crate (`meme-garden-ai` or similar) that depends on `meme-garden-core` — never the other way around.
 
 ## Where things live now

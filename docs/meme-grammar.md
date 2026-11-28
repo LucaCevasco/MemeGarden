@@ -12,64 +12,85 @@ is exactly this rule.
 struct Meme {
     id: MemeId,                   // unique within a run
     lineage_id: LineageId,        // pointer into LineageGraph
-    kind: MemeKind,               // categorical label
-    trigger: Trigger,             // when does this meme activate?
-    target: TargetSelector,       // who does it target?
-    effect: Effect,               // what does it bias toward?
-    strength: f32,                // in [0.0, 1.0]
-    transmissibility: f32,        // in [0.0, 1.0]
-    mutation_rate: f32,           // in [0.0, 1.0]
+    kind: MemeKind,               // derived from effect, for analytics
+    trigger: Trigger,             // when does this meme act?
+    target: TargetSelector,       // on whom?
+    effect: Effect,               // what does it do?
+    strength: f32,                // in [0.0, 1.0], weight of its proposal
+    transmissibility: f32,        // in [0.0, 1.0], mutable
+    mutation_rate: f32,           // in [0.0, 1.0], per copy
     cognitive_cost: f32,          // per-tick energy drain
+    acquired_via: Channel,        // seed, transmission, imitation, inheritance
 }
 ```
 
-## The four enums
+A carrier pays `cognitive_cost + cognition.contagion_cost × transmissibility`
+per tick for each meme it carries.
 
-### `Trigger` — when does this meme fire?
+## The enums
 
-- `Hungry` — the carrier's energy is below half its starting energy.
-- `NearFood` — at least one adjacent grid cell carries food.
-- `NearAlly` — at least one adjacent agent has non-negative trust.
-- `NearStranger` — at least one adjacent agent has negative trust.
-- `AttackedRecently` — the carrier was attacked within the last 10 ticks.
-- `SawAgentGainEnergy` — a high-energy agent is within perception range.
+### `Trigger`: when does this meme act?
 
-### `TargetSelector` — who does it target?
+- `Hungry`: the carrier's energy is below half its starting energy.
+- `NearFood`: at least one adjacent grid cell carries food.
+- `NearAlly`: at least one adjacent agent is an ally.
+- `NearStranger`: at least one adjacent agent is a stranger.
+- `AttackedRecently`: the carrier was attacked within the last 10 ticks.
+- `SawAgentGainEnergy`: a high-energy agent is within perception range.
 
-- `Self_` — the carrier itself.
-- `Kin` — descendants of the carrier (post-MVP; currently always false).
-- `Ally` — adjacent agents with non-negative trust.
-- `Stranger` — adjacent agents with negative trust.
-- `HighEnergyAgent` — perception-range agents whose energy is in the top quartile.
-- `LowEnergyAgent` — perception-range agents whose energy is below half-baseline.
+An **ally** is a neighbor the carrier trusts (trust > 0), or one that carries a
+meme kind the carrier also carries, unless the carrier distrusts it. Everyone
+else is a **stranger**. Shared memes therefore mark an in-group, so a meme can
+favor its own carriers.
 
-### `Effect` — what behavior does it bias?
+### `TargetSelector`: on whom?
 
-- `MoveToward` / `MoveAway` — directional movement.
-- `Share` — donate energy.
-- `Attack` — combat action that steals energy.
-- `Imitate` — copy a meme from the target.
-- `RefuseInteraction` — no-op; the meme acts as a brake.
-- `TransmitMeme` — boost transmission rolls toward the target.
-- `IncreaseTrust` / `DecreaseTrust` — adjust the trust map entry.
+- `Self_`: never picks a neighbor, so a targeted meme that mutates to `Self_` goes inert.
+- `Kin`: parents, children, and siblings (agents sharing a parent).
+- `Ally` / `Stranger`: as defined above.
+- `HighEnergyAgent`: energy at or above `0.75 × max_energy`.
+- `LowEnergyAgent`: energy at or below `0.5 × starting_energy`.
 
-### `MemeKind` — categorical label for analytics
+### `Effect`: what does it do?
+
+| Effect | Action | Who it acts on |
+|---|---|---|
+| `MoveToward` / `MoveAway` | One step toward or away from the target | Nearest selected neighbor in range |
+| `Share` | Donate `sharing.share_amount` | Lowest-energy selected neighbor that is adjacent and below `share_threshold` |
+| `Attack` | Steal `attack.energy_steal` | Lowest-energy selected neighbor that is adjacent and weaker |
+| `Imitate` | Try to adopt one of the target's memes | Highest-energy selected neighbor in range |
+| `IncreaseTrust` / `DecreaseTrust` | Change own trust by ±0.2 (`Action::Signal`) | Nearest selected neighbor in range |
+| `TransmitMeme` | Stance: multiply adoption odds by `1 + strength` | Recipients the selector picks |
+| `RefuseInteraction` | Stance: multiply adoption odds by `1 − strength` | Sources the selector picks |
+
+### `MemeKind`: categorical label for analytics
 
 `Cooperative, Defensive, Imitative, Aggressive, Punitive, Conformist, Mutant`.
-Behavior comes from `{trigger, target, effect, strength}` — the kind is for
-metric bucketing, naming via `MemeNamer`, and milestone reporting.
+Behavior comes from `{trigger, target, effect, strength}`. The kind buckets
+metrics, drives conflict resolution, and names memes via `MemeNamer`.
+
+### `Channel`: how did the meme arrive?
+
+`Seed` (placed at tick 0), `Transmission` (pushed by a neighbor), `Imitation`
+(pulled from a neighbor), `Inheritance` (from a parent at birth). The first two
+are horizontal, cultural spread. Inheritance is the vertical, gene-like path.
+`Metrics::horizontal_fraction_by_kind` reports the horizontal share of each
+kind's carriers.
 
 ## How policy resolution composes memes
 
-For each tick, each agent picks one `Action` via a categorical sample
-weighted by:
+Each tick, each agent samples one proposal from a weighted list:
 
-1. A baseline distribution biased slightly by the agent's `traits`.
-2. Hunger / proximity / reproduction eligibility bonuses.
-3. **For each meme in the inventory whose `trigger` matches the current
-   perception**: multiply the weight of the meme's `effect` category by
-   `(1 + strength)`.
-4. Zero out categories with no valid target.
+1. The trait and baseline layer proposes Move, Eat (near food), Imitate, and
+   Idle for everyone. It proposes Share only for `Generous` agents and Attack
+   only for `Aggressive` ones. An agent with neither trait and no memes never
+   shares or attacks.
+2. Each **active** meme adds one proposal with weight `strength`. A meme is
+   active when its strength is positive, its trigger matches, and its target
+   selector finds at least one eligible neighbor. Stance effects only need the
+   trigger.
+3. The sampled proposal picks the action. A meme's proposal also restricts the
+   target to the neighbors its selector picks.
 
 The sample is drawn from `SimRng` (the only randomness source).
 
@@ -78,41 +99,52 @@ The sample is drawn from `SimRng` (the only randomness source).
 - **Determinism**: same seed + same config ⇒ bit-identical metrics.
 - **Debuggability**: a meme is a struct you can `dbg!()`. No string parsing.
 - **Measurability**: prevalence, transmission rate, mutation events, lineage
-  trees — all trivially computed from the struct fields.
+  trees, all computed from the struct fields.
 - **Cost**: no model calls in the hot loop means a 1000-tick run completes
   in well under a second on a developer laptop.
 
-## How mutation works (and what it does NOT do)
+## How mutation works
 
-Mutation operates on exactly four fields: `trigger`, `target`, `effect`,
-`strength`.
+Every copy of a meme (transmission, imitation, or inheritance) mutates with
+probability `mutation_rate × mutation.rate_scale`. A mutation picks one of five
+fields:
 
-- Enum-valued fields swap to another enum variant chosen uniformly at random.
-  The probability per field is `mutation.enum_swap_probability`.
-- `strength` jitters within `±mutation.strength_jitter_max`, clamped to
-  `[0.0, 1.0]`.
-- `transmissibility`, `mutation_rate`, and `cognitive_cost` are held fixed.
+- `trigger`, `target`, or `effect` swaps to another variant with probability
+  `mutation.enum_swap_probability`.
+- `strength` jitters within `±mutation.strength_jitter_max`.
+- `transmissibility` jitters within `±mutation.transmissibility_jitter_max`.
 
-`kind` tracks *behaviour*, not ancestry: it is derived from the meme's `effect`
+Scalars clamp to `[0.0, 1.0]`. `mutation_rate` and `cognitive_cost` stay fixed.
+
+`kind` tracks behavior, not ancestry: it is derived from `effect`
 (`share → Cooperative`, `attack → Aggressive`, `move_away → Defensive`,
-`imitate → Imitative`, `increase_trust → Conformist`; effects with no clear
-valence fall back to `Mutant`). A mutation that swaps the `effect` field
-re-derives `kind`; trigger/target/strength changes leave it alone. A recombinant
-takes the `kind` implied by whichever parent's `effect` it inherits — so hybrids
-re-enter conflict resolution as cooperators or aggressors rather than hiding in a
-conflict-exempt `Mutant` bucket. `Mutant` is now only the rare no-valence fallback.
+`imitate → Imitative`, `increase_trust → Conformist`, anything else → `Mutant`).
+An `effect` swap re-derives `kind`. A recombinant takes the kind of whichever
+parent's `effect` it inherits, so hybrids re-enter conflict resolution.
+
+## How a carrier takes a new meme
+
+`Simulation::try_acquire` is the only entry point:
+
+- **Same kind, same strain**: skipped.
+- **Same kind, different strain**: the newcomer displaces the resident with
+  probability `transmission.superinfection`. Without this, a carrier is immune
+  to every strain of a kind it holds and variants never compete.
+- **Conflicting kind** (Cooperative against Aggressive): reject, replace, or
+  recombine, per `conflict.recombine_share` and relative strength.
+- **Otherwise**: accepted, evicting the oldest meme past `inventory_cap`.
 
 ## The six starter memes
 
 | Constructor | Kind | Trigger | Target | Effect |
 |---|---|---|---|---|
-| `share_with_allies` | Cooperative | NearAlly | LowEnergyAgent | Share |
+| `share_with_allies` | Cooperative | NearAlly | Ally | Share |
 | `avoid_strangers` | Defensive | NearStranger | Stranger | MoveAway |
 | `copy_high_energy` | Imitative | SawAgentGainEnergy | HighEnergyAgent | Imitate |
-| `attack_low_energy_outsiders` | Aggressive | NearStranger | LowEnergyAgent | Attack |
+| `attack_low_energy_outsiders` | Aggressive | NearStranger | Stranger | Attack |
 | `punish_non_sharers` | Punitive | SawAgentGainEnergy | Stranger | Attack |
 | `prefer_same_meme` | Conformist | NearAlly | Ally | IncreaseTrust |
 
 Their initial `transmissibility` is `0.40–0.50`, initial `strength` is
 `0.4–0.7`, initial `mutation_rate` is `0.05`, and initial `cognitive_cost` is
-small (`0.01–0.03` energy/tick). All numerics are tuned in `crates/meme-garden-core/src/starters.rs`.
+small (`0.01–0.03` energy/tick). All numerics live in `crates/meme-garden-core/src/starters.rs`.
