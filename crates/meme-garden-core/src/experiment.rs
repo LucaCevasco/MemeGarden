@@ -1,13 +1,9 @@
-//! Seed ensembles and ablations. A single seed is drift-dominated at these
-//! population sizes, so every claim about which meme wins is a win-rate over
-//! many seeds, compared against controls that remove one causal path at a time.
+//! Seed ensembles and ablations.
 
 use crate::config::SimConfig;
 use crate::world::Simulation;
 
-/// Causal paths an ablation switches off. Flags compose, so
-/// `placebo + equal_cost` is the null model: memes that do nothing and cost the
-/// same, where the label alone must not predict the winner.
+/// Causal paths an ablation switches off.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Ablation {
     /// Memes keep spreading but have no behavioral effect (strength 0, no
@@ -60,7 +56,6 @@ impl Ablation {
         }
     }
 
-    /// Build the world for `seed` with this ablation applied.
     pub fn build(&self, cfg: &SimConfig, seed: u64) -> Simulation {
         let mut cfg = cfg.clone();
         if self.placebo {
@@ -111,7 +106,6 @@ pub struct SeedOutcome {
     pub aggressive_transmissibility: f32,
 }
 
-/// Run one seed to `horizon` under `ablation` and classify who leads at the end.
 pub fn run_seed(cfg: &SimConfig, seed: u64, horizon: u32, ablation: Ablation) -> SeedOutcome {
     let mut cfg = cfg.clone();
     cfg.run.cluster_snapshot_every = 0;
@@ -218,8 +212,7 @@ impl Ensemble {
     }
 
     /// Cooperative win share among seeds where one side led, with a 95% Wilson
-    /// interval. Ties and collapses are excluded so they can't masquerade as
-    /// wins for either side.
+    /// interval.
     pub fn cooperative_share(&self) -> (f32, f32, f32) {
         wilson(self.cooperative, self.cooperative + self.aggressive)
     }

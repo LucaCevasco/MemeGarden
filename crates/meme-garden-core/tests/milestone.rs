@@ -1,10 +1,3 @@
-//! Milestone harness: the cooperative-vs-aggressive question is answered by
-//! `meme-garden sweep`, which compares win-rates across ablations with 95% CIs.
-//! Win-rates are outcomes, not contracts, so they live in the sweep output and
-//! the README, not here. This file pins what the sweep relies on: re-runs are
-//! bit-identical, each ablation removes exactly the causal path it names, and
-//! extreme scarcity collapses the population whatever the memes do.
-
 use meme_garden_core::experiment::{run_seed, Ablation, Ensemble};
 use meme_garden_core::*;
 

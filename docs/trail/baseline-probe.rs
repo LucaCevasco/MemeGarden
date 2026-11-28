@@ -1,4 +1,3 @@
-// 2x2 ablation: meme behavior (strength) on/off x cognitive cost asymmetric/equal. Mutation off in all cells.
 use meme_garden_core::{SimConfig, Simulation};
 fn neuter(sim: &mut Simulation, behavior: bool, equal_cost: bool) {
     for a in sim.agents.iter_mut() { for m in a.inventory.iter_mut() {

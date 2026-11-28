@@ -1,7 +1,3 @@
-//! Draining events every tick or in batches must yield the same stream. The TUI
-//! drains on its own cadence, so this keeps its artifacts comparable with
-//! headless runs of the same `(config, seed)`.
-
 use meme_garden_core::*;
 
 fn cfg() -> SimConfig {

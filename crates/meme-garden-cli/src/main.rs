@@ -274,8 +274,6 @@ fn sweep(
     );
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
     for ablation in ablations {
-        // Each seed is an independent deterministic run, so worker count changes
-        // wall time only; chunks are joined back in seed order.
         let chunk = seeds.len().div_ceil(workers).max(1);
         let outcomes: Vec<_> = std::thread::scope(|s| {
             let handles: Vec<_> = seeds

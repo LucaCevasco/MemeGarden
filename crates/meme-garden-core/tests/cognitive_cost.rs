@@ -154,8 +154,6 @@ fn carriers_lose_energy_faster_than_non_carriers() {
     );
 }
 
-/// One isolated, idle-prone agent per world so only metabolism and meme costs
-/// move its energy. Returns energy lost over 20 ticks.
 fn drain_with(transmissibility: f32, contagion_cost: f32) -> f32 {
     let mut cfg = no_food_cfg();
     cfg.agents.count = 1;

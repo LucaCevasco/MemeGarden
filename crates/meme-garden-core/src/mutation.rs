@@ -1,10 +1,8 @@
 //! Bounded mutation + recombination of memes.
 //!
 //! Mutation operates on `trigger`, `target`, `effect`, `strength`, and
-//! `transmissibility`, each bounded by `MutationConfig`. Transmissibility can
-//! evolve because contagiousness is the trait a selfish meme optimizes; the
-//! host pays for it through `cognition.contagion_cost`. `mutation_rate` and
-//! `cognitive_cost` stay fixed so the mutation search stays small. A meme's `kind`
+//! `transmissibility`, each bounded by `MutationConfig`. `mutation_rate` and
+//! `cognitive_cost` stay fixed. A meme's `kind`
 //! tracks its *behavior*: when a mutation swaps the `effect` field, or when two
 //! parents recombine, the resulting kind is re-derived from the effect via
 //! `MemeKind::from_effect`. This keeps the cooperative/aggressive split honest

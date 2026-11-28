@@ -78,10 +78,9 @@ pub struct Metrics {
     pub meme_prevalence_by_kind: PerKind,
     /// Of the living carriers of each kind, the fraction that acquired it
     /// horizontally (transmission or imitation) rather than by inheritance or
-    /// seeding. Separates contagion from hitchhiking on successful hosts.
+    /// seeding.
     pub horizontal_fraction_by_kind: PerKind,
     /// Mean `transmissibility` of living memes of each kind (0 when absent).
-    /// A rise alongside falling host energy marks a meme turning parasitic.
     pub mean_transmissibility_by_kind: PerKind,
     /// Fraction of living agents carrying at least one meme with a recombinant
     /// ancestor. Hybrids are classified into coop/aggressive by behavior, so this

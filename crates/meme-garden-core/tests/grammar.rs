@@ -1,7 +1,3 @@
-//! Every field of the meme grammar must change behavior. Each test builds one
-//! agent with one meme in a hand-made neighborhood and samples its decision
-//! over many RNG seeds.
-
 use meme_garden_core::policy::{compute_action, Decision, NeighborInfo, Perception};
 use meme_garden_core::rng::SimRng;
 use meme_garden_core::*;
@@ -37,7 +33,6 @@ fn neighbor(id: u32, dx: i32, energy: f32, ally: bool) -> NeighborInfo {
     }
 }
 
-/// An agent with no traits, so every share, attack, or signal comes from memes.
 fn agent(energy: f32, m: Meme) -> Agent {
     let mut a = Agent::new(AgentId(0), ME, energy);
     a.inventory.push(m);
@@ -207,8 +202,6 @@ fn kin_is_parent_child_or_sibling() {
     );
 }
 
-/// Two agents on a 2x1 strip, one carrying the cooperative starter. Returns how
-/// many times the other adopted it over the run.
 fn adoptions_with_listener_meme(listener_meme: Meme) -> usize {
     let mut cfg = cfg();
     cfg.world.width = 2;
@@ -255,8 +248,6 @@ fn refuse_stance_blocks_adoption_from_strangers() {
             strength,
         );
         m.cognitive_cost = 0.0;
-        // A refusal meme that spread to the speaker would make it in-group and
-        // void the test, so it stays put.
         m.transmissibility = 0.0;
         m
     };
@@ -264,8 +255,6 @@ fn refuse_stance_blocks_adoption_from_strangers() {
     assert_eq!(adoptions_with_listener_meme(refuse(1.0)), 0);
 }
 
-/// Two adjacent agents carrying different strains of the cooperative meme.
-/// Returns whether the listener ever ends up carrying the speaker's strain.
 fn listener_catches_speaker_strain(superinfection: f32) -> bool {
     let mut cfg = cfg();
     cfg.world.width = 2;

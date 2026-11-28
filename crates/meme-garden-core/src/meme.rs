@@ -152,9 +152,7 @@ impl Effect {
     ];
 }
 
-/// How a meme instance entered its carrier. Horizontal channels (transmission,
-/// imitation) are culture; inheritance is the gene-like vertical path. A meme
-/// that wins mostly through inheritance is hitchhiking on successful hosts.
+/// How a meme instance entered its carrier.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Channel {
@@ -188,7 +186,6 @@ pub struct Meme {
 }
 
 impl Meme {
-    /// Same heritable behavior, ignoring identity, lineage, and channel.
     pub fn same_strain(&self, other: &Meme) -> bool {
         self.kind == other.kind
             && self.trigger == other.trigger

@@ -1,11 +1,6 @@
 //! Per-tick policy resolution. Translates an agent's perception, traits, and
 //! meme inventory into a concrete `Action` plus a transmission `Stance`. The
 //! decision path is deterministic given `(agent_state, perception, rng)`.
-//!
-//! Traits are the genetic layer and memes the cultural one. Both feed the same
-//! sampler as weighted options, so a meme-less agent with no Generous or
-//! Aggressive trait never shares or attacks, and every behavior can be traced
-//! to a gene or a meme.
 
 use crate::action::{Action, Direction};
 use crate::agent::{Agent, AgentId, AgentTrait, Position};
@@ -31,7 +26,6 @@ pub struct Perception {
     pub attacked_recently: bool,
 }
 
-/// How the viewing agent sees one neighbor.
 #[derive(Debug, Clone, Copy)]
 pub struct NeighborInfo {
     pub id: AgentId,
@@ -60,8 +54,6 @@ pub struct Decision {
     pub stance: Stance,
 }
 
-/// Sampled action categories. Stance effects (`TransmitMeme`,
-/// `RefuseInteraction`) have no category: they act during transmission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Category {
     Move,
@@ -73,8 +65,6 @@ enum Category {
     Idle,
 }
 
-/// One weighted entry in the sampler. `driver` is the meme that proposed it,
-/// or `None` for the trait and baseline layer.
 #[derive(Debug, Clone, Copy)]
 struct Proposal {
     weight: f32,
@@ -94,8 +84,6 @@ fn category_of(effect: Effect) -> Option<Category> {
     }
 }
 
-/// Whether `selector` picks neighbor `n`. `Self_` never picks a neighbor, so a
-/// meme that mutates to target itself goes inert for targeted effects.
 pub fn selects(selector: TargetSelector, n: &NeighborInfo) -> bool {
     match selector {
         TargetSelector::Self_ => false,
@@ -107,7 +95,6 @@ pub fn selects(selector: TargetSelector, n: &NeighborInfo) -> bool {
     }
 }
 
-/// Neighbors a category can act on, before any meme's selector narrows them.
 fn eligible(
     category: Category,
     agent: &Agent,
@@ -144,8 +131,6 @@ pub fn trigger_matches(trigger: Trigger, p: &Perception) -> bool {
     }
 }
 
-/// A meme acts this tick when it has strength, its trigger fires, and (for a
-/// targeted effect) its selector finds at least one eligible neighbor.
 fn is_active(meme: &Meme, agent: &Agent, p: &Perception, cfg: &SimConfig) -> bool {
     if meme.strength <= 0.0 || !trigger_matches(meme.trigger, p) {
         return false;
@@ -306,7 +291,6 @@ fn sample_move(p: &Perception, rng: &mut SimRng) -> Action {
     Action::Move(Direction::ALL[idx])
 }
 
-/// One grid step that reduces the larger axis gap to `to`.
 fn step_toward(from: Position, to: Position) -> Direction {
     let dx = to.x - from.x;
     let dy = to.y - from.y;
@@ -343,7 +327,6 @@ pub fn adjacent(a: Position, b: Position) -> bool {
     dx + dy == 1
 }
 
-/// Within perception range (Chebyshev radius), excluding the same cell's owner.
 pub fn in_range(a: Position, b: Position) -> bool {
     chebyshev(a, b) <= PERCEPTION_RADIUS
 }

@@ -85,8 +85,6 @@ fn default_scarcity_level() -> String {
 pub struct CognitionConfig {
     pub inventory_cap: u32,
     /// Energy each carried meme drains per tick per unit of transmissibility.
-    /// Contagiousness costs the host, so a meme can evolve to spread better
-    /// at its carrier's expense.
     #[serde(default)]
     pub contagion_cost: f32,
 }
@@ -98,8 +96,7 @@ pub struct TransmissionConfig {
     pub social_copying_bias_std: f32,
     pub prestige_boost: f32,
     /// Chance that an incoming variant displaces a resident meme of the same
-    /// kind. Without it a host is immune to every strain of a kind it already
-    /// carries, and traits like transmissibility can't be selected within a kind.
+    /// kind.
     #[serde(default)]
     pub superinfection: f32,
 }
@@ -111,8 +108,7 @@ pub struct MutationConfig {
     /// Max ± delta on `transmissibility` when a mutation picks that field.
     #[serde(default)]
     pub transmissibility_jitter_max: f32,
-    /// Multiplies every meme's per-copy `mutation_rate`. Turnover is slow at
-    /// these population sizes, so evolution experiments raise it.
+    /// Multiplies every meme's per-copy `mutation_rate`.
     #[serde(default = "default_rate_scale")]
     pub rate_scale: f32,
 }

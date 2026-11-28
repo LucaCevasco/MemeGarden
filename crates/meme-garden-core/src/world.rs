@@ -82,7 +82,6 @@ pub struct Simulation {
     pending_events: Vec<Event>,
     extinction_population_emitted: bool,
     extinction_memes_emitted: bool,
-    /// Mutations happen inside `copy_meme`, which several phases call.
     mutations_this_tick: u32,
 }
 
@@ -208,8 +207,6 @@ impl Simulation {
     /// Acquisition is the only path memes enter inventories, so conflict resolution
     /// lives in `try_acquire` and nowhere else.
     fn try_acquire(&mut self, agent_idx: usize, new_meme: crate::meme::Meme) -> AcquireOutcome {
-        // One meme per kind. A different strain of a carried kind displaces
-        // the resident with probability `superinfection`.
         if let Some(k) = self.agents[agent_idx]
             .inventory
             .iter()
@@ -315,6 +312,7 @@ impl Simulation {
         let metrics = self.emit_metrics_phase(transmissions, mutations, deaths, births);
         self.cluster_snapshot_maybe();
         self.agents.retain(|a| a.alive);
+        debug_assert!(self.agents.windows(2).all(|w| w[0].id < w[1].id));
         self.tick += 1;
         metrics
     }
@@ -370,10 +368,6 @@ impl Simulation {
         out
     }
 
-    /// A fresh instance of `meme` arriving through `channel`, with its own id
-    /// and a lineage node recording the channel. Every copy is a replication
-    /// and may mutate; mutating only on horizontal pushes left memes nearly
-    /// frozen once a population saturated.
     fn copy_meme(&mut self, meme: &crate::meme::Meme, channel: Channel) -> crate::meme::Meme {
         let mut copy = meme.clone();
         copy.id = MemeId(self.next_meme_id);
@@ -409,8 +403,6 @@ impl Simulation {
         copy
     }
 
-    /// How `viewer` sees `other`. Shared by perception and transmission so a
-    /// selector means the same thing in both phases.
     fn neighbor_info(&self, viewer: &Agent, other: &Agent) -> NeighborInfo {
         let trust = viewer.trust_of(other.id);
         let shares_kind = viewer
@@ -428,9 +420,6 @@ impl Simulation {
         }
     }
 
-    /// Probability that `dst` adopts `meme` from `src` this tick. Push
-    /// transmission and pull imitation both go through here, so `base_rate = 0`
-    /// closes every horizontal channel.
     fn adoption_probability(
         &self,
         src: usize,
@@ -675,7 +664,6 @@ impl Simulation {
         (deaths, imitations)
     }
 
-    /// Returns the number of memes pushed to neighbors.
     fn transmission_phase(&mut self, stances: &[Stance]) -> u32 {
         let mut transmissions = 0;
         let superinfection = self.config.transmission.superinfection;
@@ -1199,14 +1187,10 @@ impl Simulation {
 
     // ----- helpers -----
 
-    /// Agents stay sorted by id: ids only grow, births append, and compaction
-    /// keeps order.
     fn id_to_index(&self, target: AgentId) -> Option<usize> {
         self.agents.binary_search_by_key(&target, |a| a.id).ok()
     }
 
-    /// A fresh random processing order. Acting in id order let low ids eat,
-    /// share, and strike first every tick.
     fn shuffled_indices(&mut self) -> Vec<usize> {
         let mut order: Vec<usize> = (0..self.agents.len()).collect();
         for k in (1..order.len()).rev() {
