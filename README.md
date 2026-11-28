@@ -35,32 +35,32 @@ We deliberately avoided giving agents natural language or LLM-generated thoughts
 
 > **Can a cooperative meme survive against a selfish meme under different levels of scarcity, mutation, and social copying?**
 
-Three presets, `cooperation-vs-selfish-low`, `-mid`, and `-high`, run the same experiment with food at 100%, 50%, and 20%. A single seed is drift at these population sizes, so every number below is a win-rate over 100 seeds (1 to 100, horizon 1000) from `meme-garden sweep`. A win means that side's prevalence leads among the survivors at the horizon. Ties and collapses are counted separately and left out of the share.
+Three presets, `cooperation-vs-selfish-low`, `-mid`, and `-high`, run the same experiment with food at 100%, 50%, and 20%. A single seed is drift at these population sizes, so every number below is a win-rate over 200 seeds (1 to 200, horizon 1000) from `meme-garden sweep`. A win means that side's prevalence leads among the survivors at the horizon. Ties and collapses are counted separately and left out of the share.
 
-Each column removes one causal path:
+Each column removes one or more causal paths:
 
 - `none` is the full model.
 - `placebo` keeps memes spreading but strips their behavior (strength 0).
-- `equal-cost` gives both starters the same cognitive cost.
-- `null model` is `placebo+equal-cost`. The label alone must not predict the winner, so it should sit near 0.50.
-- `vertical-only` turns off transmission and imitation, so memes move only from parent to child.
+- `equal-cost` gives both starters the same cognitive cost. The shipped starters differ: cooperative 0.02, aggressive 0.03 energy per tick.
+- `null` is `placebo+equal-cost`. The label alone must not predict the winner, so it should sit near 0.50.
+- `vertical` turns off transmission and imitation, so memes move only from parent to child. The last two columns combine it with `equal-cost` and with `null`.
 
 Cooperative share of decided seeds, with the 95% Wilson interval:
 
-| Scarcity | none | placebo | equal-cost | null model | vertical-only |
-|---|---|---|---|---|---|
-| low | 0.51 [0.41, 0.60] | 0.61 [0.51, 0.70] | 0.52 [0.42, 0.62] | 0.53 [0.43, 0.62] | **0.65** [0.55, 0.74] |
-| mid | 0.54 [0.44, 0.64] | 0.59 [0.49, 0.68] | 0.51 [0.41, 0.60] | 0.46 [0.36, 0.56] | 0.56 [0.46, 0.66] |
-| high | 0.65 [0.43, 0.82] | 0.50 [0.31, 0.69] | 0.50 [0.28, 0.72] | 0.26 [0.13, 0.46] | 0.57 [0.25, 0.84] |
+| Scarcity | none | placebo | equal-cost | null | vertical + equal-cost | vertical + null |
+|---|---|---|---|---|---|---|
+| low | 0.58 [0.51, 0.65] | 0.60 [0.53, 0.67] | **0.58** [0.51, 0.65] | 0.49 [0.42, 0.56] | **0.59** [0.52, 0.65] | 0.49 [0.42, 0.56] |
+| mid | 0.60 [0.53, 0.67] | 0.57 [0.50, 0.64] | 0.50 [0.43, 0.57] | 0.47 [0.41, 0.54] | 0.56 [0.49, 0.63] | 0.59 [0.52, 0.66] |
+| high | 0.65 [0.50, 0.78] | 0.60 [0.45, 0.72] | 0.53 [0.37, 0.68] | 0.37 [0.25, 0.51] | 0.61 [0.44, 0.76] | 0.44 [0.27, 0.63] |
 
-The full tables, with ties, collapses, prevalence gaps, and acquisition channels, are in [`docs/results/sweep-matrix.md`](docs/results/sweep-matrix.md). `scripts/sweep-matrix.sh 100` regenerates them.
+The full tables, with ties, collapses, prevalence gaps, and acquisition channels, are in [`docs/results/sweep-matrix.md`](docs/results/sweep-matrix.md). `scripts/sweep-matrix.sh` regenerates them.
 
 What the controls say:
 
-- **With every channel open, neither meme wins.** In `low` and `mid` the full model sits at 0.51 and 0.54, inside the null model's range. Cooperative behavior gives its carriers no detectable edge.
-- **Cooperation wins when it can only pass from parent to child.** In `low`, `vertical-only` gives cooperation 0.65, the only interval in the table that clears 0.5. Cooperative hosts out-reproduce aggressive ones, and horizontal copying erases that advantage. That matches a classic result from cultural evolution: horizontal transmission undermines cooperation.
-- **The placebo column measures price.** Memes that do nothing still favor cooperation (0.61 in `low`), because the cooperative starter costs 0.02 energy per tick and the aggressive one 0.03. With equal costs that lead disappears.
-- **Under high scarcity, the question stops being about memes.** 73 to 82 of 100 populations die out under every ablation, and the survivors are one or two agents. The null model's 0.26 there rests on 23 decided seeds.
+- **Cooperative behavior helps a little, and only when food is plentiful.** In `low`, equal costs give cooperation 0.58 against 0.49 for the null model, about 9 points. The intervals touch, and the mean prevalence lead is small (+0.09). In `mid`, behavior adds nothing measurable (0.50 against 0.47).
+- **Most of the cooperative edge in the presets is price.** Memes that do nothing still favor cooperation (0.60 in `low`, 0.57 in `mid`) because the cooperative starter is cheaper. Equalizing costs removes about 10 points in every setting where it can be measured.
+- **Horizontal copying neither creates nor erases the behavioral edge.** With costs equal, `low` gives 0.58 with every channel open and 0.59 with inheritance only, both about 9 points over their null.
+- **Under high scarcity, the question stops being about memes.** 123 to 160 of 200 populations die out under every ablation, and the survivors are one or two agents, so those shares are noise.
 
 An earlier version of this README reported 11/16, 8/16, and 1/16 from 16 seeds. Those counts were drift, counted ties as aggressive wins, came from a model where a meme's target was never read, and carried a hidden bias. Conflict resolution weighted replacement by `strength`, which favored the cooperative starter (0.7) over the aggressive one (0.6) whatever the memes did. Reject and replace now split evenly. [`docs/trail/memetic-novelty.tsv`](docs/trail/memetic-novelty.tsv) records how each claim was retested.
 

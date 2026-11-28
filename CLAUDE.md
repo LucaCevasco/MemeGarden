@@ -24,7 +24,9 @@ scripts/parasite-sweep.sh 100    # contagion cost vs. evolved transmissibility
 ```
 
 A single seed is drift. Report win-rates from `sweep`, never from one run, and
-compare against the `placebo+equal-cost` null model, which must land near 0.5.
+compare against the `placebo+equal-cost` null model, which must land near 0.5
+in presets where populations survive (under high scarcity too few seeds survive
+for the share to mean anything).
 
 ## Invariants (do not violate)
 
