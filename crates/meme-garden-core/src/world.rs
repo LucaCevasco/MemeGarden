@@ -299,6 +299,7 @@ impl Simulation {
         self.world_maintenance_phase();
         let metrics = self.emit_metrics_phase(transmissions, mutations, deaths, births);
         self.cluster_snapshot_maybe();
+        self.agents.retain(|a| a.alive);
         self.tick += 1;
         metrics
     }
@@ -491,7 +492,7 @@ impl Simulation {
         let share_amount = self.config.sharing.share_amount;
         let share_recipient_mult = self.config.sharing.recipient_multiplier;
 
-        for i in 0..self.agents.len() {
+        for i in self.shuffled_indices() {
             if !self.agents[i].alive {
                 continue;
             }
@@ -660,7 +661,7 @@ impl Simulation {
     fn transmission_phase(&mut self, stances: &[Stance]) -> u32 {
         let mut transmissions = 0;
 
-        for i in 0..self.agents.len() {
+        for i in self.shuffled_indices() {
             if !self.agents[i].alive || self.agents[i].inventory.is_empty() {
                 continue;
             }
@@ -741,48 +742,38 @@ impl Simulation {
         let w = self.grid.width as i32;
         let h = self.grid.height as i32;
 
-        // Iterate in stable AgentId order. To avoid reproducing the same pair twice
-        // (i with j, then j with i), only act when i < j.
-        // why: indexing into perceptions[i] and &mut self.agents[j] simultaneously.
-        #[allow(clippy::needless_range_loop)]
-        for i in 0..self.agents.len() {
-            if !self.agents[i].alive
-                || self.agents[i].energy < threshold
-                || self.agents[i].age < min_age
-            {
+        let mut bred = vec![false; self.agents.len()];
+        let fertile = |a: &Agent| a.alive && a.energy >= threshold && a.age >= min_age;
+        for i in self.shuffled_indices() {
+            if bred[i] || !fertile(&self.agents[i]) {
                 continue;
             }
-            // Find a partner.
             let partner_idx = perceptions[i]
                 .neighbors
                 .iter()
-                .filter(|n| {
-                    n.energy >= threshold
-                        && crate::policy::adjacent(self.agents[i].position, n.position)
-                })
-                .map(|n| n.id)
-                .find_map(|nid| {
-                    self.id_to_index(nid)
-                        .filter(|&j| j > i && self.agents[j].alive)
+                .filter(|n| crate::policy::adjacent(self.agents[i].position, n.position))
+                .find_map(|n| {
+                    self.id_to_index(n.id)
+                        .filter(|&j| !bred[j] && fertile(&self.agents[j]))
                 });
             let Some(j) = partner_idx else { continue };
+            bred[i] = true;
+            bred[j] = true;
             // Both parents pay energy cost.
             self.agents[i].energy = (self.agents[i].energy - cost).max(0.0);
             self.agents[j].energy = (self.agents[j].energy - cost).max(0.0);
 
-            // Offspring position: parent i's position bumped one cell N/S/E/W,
-            // first free direction in deterministic order.
             let p = self.agents[i].position;
-            let mut placed = None;
-            for (dx, dy) in [(0, -1), (0, 1), (1, 0), (-1, 0)] {
-                let nx = p.x + dx;
-                let ny = p.y + dy;
-                if nx >= 0 && ny >= 0 && nx < w && ny < h {
-                    placed = Some(Position { x: nx, y: ny });
-                    break;
-                }
-            }
-            let child_pos = placed.unwrap_or(p);
+            let cells: SmallVec<[Position; 4]> = [(0, -1), (0, 1), (1, 0), (-1, 0)]
+                .into_iter()
+                .map(|(dx, dy)| Position::new(p.x + dx, p.y + dy))
+                .filter(|c| c.x >= 0 && c.y >= 0 && c.x < w && c.y < h)
+                .collect();
+            let child_pos = if cells.is_empty() {
+                p
+            } else {
+                cells[self.rng.gen_range_usize(0, cells.len())]
+            };
 
             let child_id = AgentId(self.next_agent_id);
             self.next_agent_id += 1;
@@ -859,8 +850,10 @@ impl Simulation {
                 && self.agents[child_idx].inventory.len() < inventory_cap
                 && self.rng.gen_bool(0.2)
             {
-                let a = self.agents[i].inventory[0].clone();
-                let mut b = self.agents[j].inventory[0].clone();
+                let ai = self.rng.gen_range_usize(0, self.agents[i].inventory.len());
+                let bi = self.rng.gen_range_usize(0, self.agents[j].inventory.len());
+                let a = self.agents[i].inventory[ai].clone();
+                let mut b = self.agents[j].inventory[bi].clone();
                 b.acquired_via = Channel::Inheritance;
                 let new_id = MemeId(self.next_meme_id);
                 self.next_meme_id += 1;
@@ -1186,10 +1179,20 @@ impl Simulation {
 
     // ----- helpers -----
 
+    /// Agents stay sorted by id: ids only grow, births append, and compaction
+    /// keeps order.
     fn id_to_index(&self, target: AgentId) -> Option<usize> {
-        // Stable linear search. Agent indices are not stable across reproductions,
-        // but iteration size is bounded and the call is rare.
-        self.agents.iter().position(|a| a.id == target)
+        self.agents.binary_search_by_key(&target, |a| a.id).ok()
+    }
+
+    /// A fresh random processing order. Acting in id order let low ids eat,
+    /// share, and strike first every tick.
+    fn shuffled_indices(&mut self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.agents.len()).collect();
+        for k in (1..order.len()).rev() {
+            order.swap(k, self.rng.gen_range_usize(0, k + 1));
+        }
+        order
     }
 
     fn is_top_quartile_energy(&self, i: usize) -> bool {
