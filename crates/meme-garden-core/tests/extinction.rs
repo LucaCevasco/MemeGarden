@@ -26,7 +26,10 @@ fn high_metabolism_cfg() -> SimConfig {
         scarcity: ScarcityConfig {
             level: "custom".into(),
         },
-        cognition: CognitionConfig { inventory_cap: 4 },
+        cognition: CognitionConfig {
+            inventory_cap: 4,
+            contagion_cost: 0.0,
+        },
         transmission: TransmissionConfig {
             base_rate: 0.0,
             social_copying_bias_mean: 0.0,
@@ -36,6 +39,7 @@ fn high_metabolism_cfg() -> SimConfig {
         mutation: MutationConfig {
             strength_jitter_max: 0.0,
             enum_swap_probability: 0.0,
+            transmissibility_jitter_max: 0.0,
         },
         conflict: ConflictConfig {
             recombine_share: 0.20,

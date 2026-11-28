@@ -26,7 +26,10 @@ fn no_food_cfg() -> SimConfig {
         scarcity: ScarcityConfig {
             level: "custom".into(),
         },
-        cognition: CognitionConfig { inventory_cap: 4 },
+        cognition: CognitionConfig {
+            inventory_cap: 4,
+            contagion_cost: 0.0,
+        },
         transmission: TransmissionConfig {
             base_rate: 0.0,
             social_copying_bias_mean: 0.0,
@@ -36,6 +39,7 @@ fn no_food_cfg() -> SimConfig {
         mutation: MutationConfig {
             strength_jitter_max: 0.0,
             enum_swap_probability: 0.0,
+            transmissibility_jitter_max: 0.0,
         },
         conflict: ConflictConfig {
             recombine_share: 0.20,
@@ -144,5 +148,41 @@ fn carriers_lose_energy_faster_than_non_carriers() {
     assert!(
         drop_carrier > drop_other,
         "carriers should have dropped energy more (carrier: {drop_carrier}, other: {drop_other})"
+    );
+}
+
+/// One isolated, idle-prone agent per world so only metabolism and meme costs
+/// move its energy. Returns energy lost over 20 ticks.
+fn drain_with(transmissibility: f32, contagion_cost: f32) -> f32 {
+    let mut cfg = no_food_cfg();
+    cfg.agents.count = 1;
+    cfg.agents.metabolism = 0.0;
+    cfg.cognition.contagion_cost = contagion_cost;
+    cfg.memes.seed.clear();
+    let mut sim = Simulation::new(cfg, Some(1));
+    let mut m = starters::avoid_strangers();
+    m.cognitive_cost = 0.0;
+    m.transmissibility = transmissibility;
+    sim.agents[0].inventory = vec![m];
+    let start = sim.agents[0].energy;
+    for _ in 0..20 {
+        sim.step();
+        sim.events_drain();
+    }
+    start - sim.agents[0].energy
+}
+
+#[test]
+fn contagion_cost_charges_hosts_for_contagious_memes() {
+    assert_eq!(drain_with(0.9, 0.0), 0.0);
+    let cheap = drain_with(0.1, 0.1);
+    let contagious = drain_with(0.9, 0.1);
+    assert!(
+        (cheap - 20.0 * 0.1 * 0.1).abs() < 1e-3,
+        "cheap drain {cheap}"
+    );
+    assert!(
+        (contagious - 20.0 * 0.1 * 0.9).abs() < 1e-3,
+        "contagious drain {contagious}"
     );
 }

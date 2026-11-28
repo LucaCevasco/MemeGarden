@@ -82,6 +82,11 @@ fn default_scarcity_level() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CognitionConfig {
     pub inventory_cap: u32,
+    /// Energy each carried meme drains per tick per unit of transmissibility.
+    /// Contagiousness costs the host, so a meme can evolve to spread better
+    /// at its carrier's expense.
+    #[serde(default)]
+    pub contagion_cost: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +101,9 @@ pub struct TransmissionConfig {
 pub struct MutationConfig {
     pub strength_jitter_max: f32,
     pub enum_swap_probability: f32,
+    /// Max ± delta on `transmissibility` when a mutation picks that field.
+    #[serde(default)]
+    pub transmissibility_jitter_max: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -434,7 +442,10 @@ impl From<LegacySimConfig> for SimConfig {
             scarcity: ScarcityConfig {
                 level: "custom".into(),
             },
-            cognition: CognitionConfig { inventory_cap: 8 },
+            cognition: CognitionConfig {
+                inventory_cap: 8,
+                contagion_cost: 0.0,
+            },
             transmission: TransmissionConfig {
                 base_rate: l.meme.transmissibility,
                 social_copying_bias_mean: 0.5,
@@ -444,6 +455,7 @@ impl From<LegacySimConfig> for SimConfig {
             mutation: MutationConfig {
                 strength_jitter_max: 0.10,
                 enum_swap_probability: 0.20,
+                transmissibility_jitter_max: 0.0,
             },
             conflict: ConflictConfig::default_value(),
             reproduction: ReproductionConfig {

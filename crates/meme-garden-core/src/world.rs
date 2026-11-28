@@ -82,6 +82,8 @@ pub struct Simulation {
     pending_events: Vec<Event>,
     extinction_population_emitted: bool,
     extinction_memes_emitted: bool,
+    /// Mutations happen inside `copy_meme`, which several phases call.
+    mutations_this_tick: u32,
 }
 
 impl Simulation {
@@ -188,6 +190,7 @@ impl Simulation {
             pending_events: Vec::new(),
             extinction_population_emitted: false,
             extinction_memes_emitted: false,
+            mutations_this_tick: 0,
         }
     }
 
@@ -288,7 +291,8 @@ impl Simulation {
         let decisions = self.policy_phase(&perceptions);
         let stances: Vec<Stance> = decisions.iter().map(|d| d.stance).collect();
         let (mut deaths, imitations) = self.action_phase(&perceptions, &decisions, &stances);
-        let (pushed, mutations) = self.transmission_phase(&stances);
+        let pushed = self.transmission_phase(&stances);
+        let mutations = std::mem::take(&mut self.mutations_this_tick);
         let transmissions = pushed + imitations;
         let births = self.reproduction_phase(&perceptions);
         deaths += self.death_phase();
@@ -351,7 +355,9 @@ impl Simulation {
     }
 
     /// A fresh instance of `meme` arriving through `channel`, with its own id
-    /// and a lineage node recording the channel.
+    /// and a lineage node recording the channel. Every copy is a replication
+    /// and may mutate; mutating only on horizontal pushes left memes nearly
+    /// frozen once a population saturated.
     fn copy_meme(&mut self, meme: &crate::meme::Meme, channel: Channel) -> crate::meme::Meme {
         let mut copy = meme.clone();
         copy.id = MemeId(self.next_meme_id);
@@ -360,6 +366,27 @@ impl Simulation {
             .lineage
             .add(smallvec![meme.lineage_id], self.tick, channel.into());
         copy.acquired_via = channel;
+        if self.rng.gen_bool(copy.mutation_rate) {
+            let outcome =
+                crate::mutation::mutate_in_place(&mut copy, &mut self.rng, &self.config.mutation);
+            if let (true, Some(field)) = (outcome.mutated, outcome.field) {
+                let parent_meme = copy.id;
+                copy.id = MemeId(self.next_meme_id);
+                self.next_meme_id += 1;
+                copy.lineage_id = self.lineage.add(
+                    smallvec![copy.lineage_id],
+                    self.tick,
+                    LineageOrigin::Mutation,
+                );
+                self.pending_events.push(Event::Mutation {
+                    tick: self.tick,
+                    parent_meme,
+                    child_meme: copy.id,
+                    field,
+                });
+                self.mutations_this_tick += 1;
+            }
+        }
         copy
     }
 
@@ -470,11 +497,11 @@ impl Simulation {
             }
             self.agents[i].age += 1;
             self.agents[i].energy -= metabolism;
-            // Cognitive cost from inventory.
+            let contagion_cost = self.config.cognition.contagion_cost;
             let cog: f32 = self.agents[i]
                 .inventory
                 .iter()
-                .map(|m| m.cognitive_cost)
+                .map(|m| m.cognitive_cost + contagion_cost * m.transmissibility)
                 .sum();
             self.agents[i].energy -= cog;
             if self.agents[i].energy <= 0.0 {
@@ -629,10 +656,9 @@ impl Simulation {
         (deaths, imitations)
     }
 
-    /// Returns (transmissions_count, mutations_count) attributable to this phase.
-    fn transmission_phase(&mut self, stances: &[Stance]) -> (u32, u32) {
+    /// Returns the number of memes pushed to neighbors.
+    fn transmission_phase(&mut self, stances: &[Stance]) -> u32 {
         let mut transmissions = 0;
-        let mut mutations = 0;
 
         for i in 0..self.agents.len() {
             if !self.agents[i].alive || self.agents[i].inventory.is_empty() {
@@ -662,37 +688,7 @@ impl Simulation {
                         continue;
                     }
 
-                    let mut child = self.copy_meme(meme, Channel::Transmission);
-
-                    // Roll mutation per the meme's per-instance rate.
-                    if self.rng.gen_bool(child.mutation_rate) {
-                        let parent_meme_id = child.id;
-                        let outcome = crate::mutation::mutate_in_place(
-                            &mut child,
-                            &mut self.rng,
-                            &self.config.mutation,
-                        );
-                        if outcome.mutated {
-                            let new_id = MemeId(self.next_meme_id);
-                            self.next_meme_id += 1;
-                            let new_lin = self.lineage.add(
-                                smallvec![child.lineage_id],
-                                self.tick,
-                                LineageOrigin::Mutation,
-                            );
-                            self.pending_events.push(Event::Mutation {
-                                tick: self.tick,
-                                parent_meme: parent_meme_id,
-                                child_meme: new_id,
-                                field: outcome
-                                    .field
-                                    .unwrap_or(crate::metrics::MutatedField::Strength),
-                            });
-                            child.id = new_id;
-                            child.lineage_id = new_lin;
-                            mutations += 1;
-                        }
-                    }
+                    let child = self.copy_meme(meme, Channel::Transmission);
 
                     // Acquire via shared helper — handles conflict resolution
                     // (reject / replace / recombine) and inventory cap eviction.
@@ -729,7 +725,7 @@ impl Simulation {
                 }
             }
         }
-        (transmissions, mutations)
+        transmissions
     }
 
     fn reproduction_phase(&mut self, perceptions: &[Perception]) -> u32 {
@@ -976,6 +972,8 @@ impl Simulation {
         // Carriers-per-kind: each agent contributes at most 1 to each kind it carries.
         let mut carriers_by_kind = [0u32; 7];
         let mut horizontal_by_kind = [0u32; 7];
+        let mut transmissibility_sum = [0.0f32; 7];
+        let mut memes_by_kind = [0u32; 7];
         let mut meme_count = 0u32;
         let mut any_meme_carrier = false;
         // Hybrids = memes with a recombinant ancestor. Tracked independently of
@@ -1000,6 +998,8 @@ impl Simulation {
             for m in &a.inventory {
                 meme_count += 1;
                 let idx = m.kind.idx();
+                transmissibility_sum[idx] += m.transmissibility;
+                memes_by_kind[idx] += 1;
                 if !seen[idx] {
                     seen[idx] = true;
                     carriers_by_kind[idx] += 1;
@@ -1051,6 +1051,13 @@ impl Simulation {
             }
         }
 
+        let mut mean_transmissibility = [0.0f32; 7];
+        for (i, slot) in mean_transmissibility.iter_mut().enumerate() {
+            if memes_by_kind[i] > 0 {
+                *slot = transmissibility_sum[i] / memes_by_kind[i] as f32;
+            }
+        }
+
         let diversity = shannon_diversity(&prevalence);
         let dominance = top1_fraction(&prevalence);
         let mean_energy = if alive == 0 {
@@ -1070,8 +1077,11 @@ impl Simulation {
             food_count: self.grid.food_count(),
             population_by_trait: crate::metrics::PopulationByTrait::from_array(population_by_trait),
             meme_count,
-            meme_prevalence_by_kind: crate::metrics::PrevalenceByKind::from_array(prevalence),
-            horizontal_fraction_by_kind: crate::metrics::PrevalenceByKind::from_array(horizontal),
+            meme_prevalence_by_kind: crate::metrics::PerKind::from_array(prevalence),
+            horizontal_fraction_by_kind: crate::metrics::PerKind::from_array(horizontal),
+            mean_transmissibility_by_kind: crate::metrics::PerKind::from_array(
+                mean_transmissibility,
+            ),
             hybrid_prevalence,
             hybrid_cooperative_fraction,
             diversity_shannon: diversity,
@@ -1250,7 +1260,10 @@ mod tests {
             scarcity: ScarcityConfig {
                 level: "custom".into(),
             },
-            cognition: CognitionConfig { inventory_cap: 4 },
+            cognition: CognitionConfig {
+                inventory_cap: 4,
+                contagion_cost: 0.0,
+            },
             transmission: TransmissionConfig {
                 base_rate: 0.5,
                 social_copying_bias_mean: 0.5,
@@ -1260,6 +1273,7 @@ mod tests {
             mutation: MutationConfig {
                 strength_jitter_max: 0.1,
                 enum_swap_probability: 0.2,
+                transmissibility_jitter_max: 0.0,
             },
             conflict: ConflictConfig {
                 recombine_share: 0.20,

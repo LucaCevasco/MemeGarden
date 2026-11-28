@@ -4,7 +4,7 @@ use crate::agent::AgentId;
 use crate::meme::MemeId;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PrevalenceByKind {
+pub struct PerKind {
     pub cooperative: f32,
     pub defensive: f32,
     pub imitative: f32,
@@ -14,7 +14,7 @@ pub struct PrevalenceByKind {
     pub mutant: f32,
 }
 
-impl PrevalenceByKind {
+impl PerKind {
     pub fn from_array(a: [f32; 7]) -> Self {
         Self {
             cooperative: a[0],
@@ -75,11 +75,14 @@ pub struct Metrics {
     pub food_count: u32,
     pub population_by_trait: PopulationByTrait,
     pub meme_count: u32,
-    pub meme_prevalence_by_kind: PrevalenceByKind,
+    pub meme_prevalence_by_kind: PerKind,
     /// Of the living carriers of each kind, the fraction that acquired it
     /// horizontally (transmission or imitation) rather than by inheritance or
     /// seeding. Separates contagion from hitchhiking on successful hosts.
-    pub horizontal_fraction_by_kind: PrevalenceByKind,
+    pub horizontal_fraction_by_kind: PerKind,
+    /// Mean `transmissibility` of living memes of each kind (0 when absent).
+    /// A rise alongside falling host energy marks a meme turning parasitic.
+    pub mean_transmissibility_by_kind: PerKind,
     /// Fraction of living agents carrying at least one meme with a recombinant
     /// ancestor. Hybrids are classified into coop/aggressive by behavior, so this
     /// is the only signal that surfaces "how much of the population runs on fused
@@ -101,14 +104,15 @@ pub struct Metrics {
 
 impl Metrics {
     pub fn csv_header() -> &'static str {
-        "tick,alive,food_count,meme_count,prevalence_cooperative,prevalence_defensive,prevalence_imitative,prevalence_aggressive,prevalence_punitive,prevalence_conformist,prevalence_mutant,horizontal_cooperative,horizontal_defensive,horizontal_imitative,horizontal_aggressive,horizontal_punitive,horizontal_conformist,horizontal_mutant,hybrid_prevalence,hybrid_cooperative_fraction,diversity_shannon,dominance_top1,mean_energy,mean_age,transmissions,mutations,births,deaths"
+        "tick,alive,food_count,meme_count,prevalence_cooperative,prevalence_defensive,prevalence_imitative,prevalence_aggressive,prevalence_punitive,prevalence_conformist,prevalence_mutant,horizontal_cooperative,horizontal_defensive,horizontal_imitative,horizontal_aggressive,horizontal_punitive,horizontal_conformist,horizontal_mutant,transmissibility_cooperative,transmissibility_defensive,transmissibility_imitative,transmissibility_aggressive,transmissibility_punitive,transmissibility_conformist,transmissibility_mutant,hybrid_prevalence,hybrid_cooperative_fraction,diversity_shannon,dominance_top1,mean_energy,mean_age,transmissions,mutations,births,deaths"
     }
 
     pub fn to_csv_row(&self) -> String {
         let p = self.meme_prevalence_by_kind.as_array();
         let h = self.horizontal_fraction_by_kind.as_array();
+        let t = self.mean_transmissibility_by_kind.as_array();
         format!(
-            "{},{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{},{},{},{}",
+            "{},{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{},{},{},{}",
             self.tick,
             self.alive,
             self.food_count,
@@ -127,6 +131,13 @@ impl Metrics {
             h[4],
             h[5],
             h[6],
+            t[0],
+            t[1],
+            t[2],
+            t[3],
+            t[4],
+            t[5],
+            t[6],
             self.hybrid_prevalence,
             self.hybrid_cooperative_fraction,
             self.diversity_shannon,
@@ -182,6 +193,7 @@ pub enum MutatedField {
     Target,
     Effect,
     Strength,
+    Transmissibility,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -308,8 +320,9 @@ mod tests {
             food_count: 0,
             population_by_trait: PopulationByTrait::from_array([0; 4]),
             meme_count: 0,
-            meme_prevalence_by_kind: PrevalenceByKind::from_array([0.0; 7]),
-            horizontal_fraction_by_kind: PrevalenceByKind::from_array([0.0; 7]),
+            meme_prevalence_by_kind: PerKind::from_array([0.0; 7]),
+            horizontal_fraction_by_kind: PerKind::from_array([0.0; 7]),
+            mean_transmissibility_by_kind: PerKind::from_array([0.0; 7]),
             hybrid_prevalence: 0.0,
             hybrid_cooperative_fraction: 0.0,
             diversity_shannon: 0.0,

@@ -107,6 +107,8 @@ pub struct SeedOutcome {
     /// Fraction of each side's carriers that got the meme horizontally.
     pub cooperative_horizontal: f32,
     pub aggressive_horizontal: f32,
+    pub cooperative_transmissibility: f32,
+    pub aggressive_transmissibility: f32,
 }
 
 /// Run one seed to `horizon` under `ablation` and classify who leads at the end.
@@ -114,25 +116,17 @@ pub fn run_seed(cfg: &SimConfig, seed: u64, horizon: u32, ablation: Ablation) ->
     let mut cfg = cfg.clone();
     cfg.run.cluster_snapshot_every = 0;
     let mut sim = ablation.build(&cfg, seed);
-    let mut last = None;
-    for _ in 0..horizon {
-        last = Some(sim.step());
+    let mut last = sim.step();
+    sim.events_drain();
+    for _ in 1..horizon {
+        last = sim.step();
         sim.events_drain();
     }
-    let (alive, coop, aggr, coop_h, aggr_h) = last
-        .map(|m| {
-            let p = &m.meme_prevalence_by_kind;
-            let h = &m.horizontal_fraction_by_kind;
-            (
-                m.alive,
-                p.cooperative,
-                p.aggressive,
-                h.cooperative,
-                h.aggressive,
-            )
-        })
-        .unwrap_or((0, 0.0, 0.0, 0.0, 0.0));
-    let winner = if alive == 0 {
+    let (coop, aggr) = (
+        last.meme_prevalence_by_kind.cooperative,
+        last.meme_prevalence_by_kind.aggressive,
+    );
+    let winner = if last.alive == 0 {
         Winner::Collapse
     } else if coop > aggr {
         Winner::Cooperative
@@ -144,11 +138,13 @@ pub fn run_seed(cfg: &SimConfig, seed: u64, horizon: u32, ablation: Ablation) ->
     SeedOutcome {
         seed,
         winner,
-        alive,
+        alive: last.alive,
         cooperative: coop,
         aggressive: aggr,
-        cooperative_horizontal: coop_h,
-        aggressive_horizontal: aggr_h,
+        cooperative_horizontal: last.horizontal_fraction_by_kind.cooperative,
+        aggressive_horizontal: last.horizontal_fraction_by_kind.aggressive,
+        cooperative_transmissibility: last.mean_transmissibility_by_kind.cooperative,
+        aggressive_transmissibility: last.mean_transmissibility_by_kind.aggressive,
     }
 }
 
@@ -166,6 +162,9 @@ pub struct Ensemble {
     /// that side still has carriers.
     pub cooperative_horizontal: f32,
     pub aggressive_horizontal: f32,
+    /// Mean transmissibility of each side's memes, same seeds as above.
+    pub cooperative_transmissibility: f32,
+    pub aggressive_transmissibility: f32,
 }
 
 impl Ensemble {
@@ -176,14 +175,17 @@ impl Ensemble {
         };
         let mut gap_sum = 0.0;
         let mut alive_sum = 0u64;
-        let (mut ch, mut cn, mut ah, mut an) = (0.0, 0u32, 0.0, 0u32);
+        let (mut ch, mut ct, mut cn) = (0.0, 0.0, 0u32);
+        let (mut ah, mut at, mut an) = (0.0, 0.0, 0u32);
         for o in outcomes {
             if o.alive > 0 && o.cooperative > 0.0 {
                 ch += o.cooperative_horizontal;
+                ct += o.cooperative_transmissibility;
                 cn += 1;
             }
             if o.alive > 0 && o.aggressive > 0.0 {
                 ah += o.aggressive_horizontal;
+                at += o.aggressive_transmissibility;
                 an += 1;
             }
             alive_sum += o.alive as u64;
@@ -205,6 +207,8 @@ impl Ensemble {
         };
         e.cooperative_horizontal = ch / cn.max(1) as f32;
         e.aggressive_horizontal = ah / an.max(1) as f32;
+        e.cooperative_transmissibility = ct / cn.max(1) as f32;
+        e.aggressive_transmissibility = at / an.max(1) as f32;
         e.mean_gap = if survived == 0 {
             0.0
         } else {
