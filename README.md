@@ -57,8 +57,8 @@ The full tables, with ties, collapses, prevalence gaps, and acquisition channels
 
 What the controls say:
 
-- **Cooperative behavior helps a little, and only when food is plentiful.** In `low`, equal costs give cooperation 0.58 against 0.49 for the null model, about 9 points. The intervals touch, and the mean prevalence lead is small (+0.09). In `mid`, behavior adds nothing measurable (0.50 against 0.47).
-- **Most of the cooperative edge in the presets is price.** Memes that do nothing still favor cooperation (0.60 in `low`, 0.57 in `mid`) because the cooperative starter is cheaper. Equalizing costs removes about 10 points in every setting where it can be measured.
+- **Cooperative behavior may help a little, and only when food is plentiful.** In `low`, equal costs give cooperation 0.58 against 0.49 for the null model, about 9 points, but the intervals overlap and the mean prevalence lead is small (+0.09). Treat it as a weak signal, not a result. In `mid`, behavior adds nothing measurable (0.50 against 0.47).
+- **Most of the cooperative edge in the presets is price.** Memes that do nothing still favor cooperation (0.60 in `low`, 0.57 in `mid`) because the cooperative starter is cheaper. Equalizing costs removes 7 to 10 points in `low` and `mid`.
 - **Horizontal copying neither creates nor erases the behavioral edge.** With costs equal, `low` gives 0.58 with every channel open and 0.59 with inheritance only, both about 9 points over their null.
 - **Under high scarcity, the question stops being about memes.** 123 to 160 of 200 populations die out under every ablation, and the survivors are one or two agents, so those shares are noise.
 
@@ -77,8 +77,8 @@ The design doc calls one category the most interesting: a meme that hurts its ho
 | 0.20 | all | 0.47 / 0.48 | 19 (4 collapsed) | 2 |
 | 0.20 | vertical only | 0.45 / none left | 120 | 98 |
 
-- **Horizontal channels select for contagiousness.** With free contagion, transmissibility climbs from 0.45 to 0.56. When memes can only pass from parent to child, it stays flat. Host fitness alone does not reward spreading.
-- **Contagion keeps alive the memes that host selection would delete.** With inheritance only, costly memes die out (98 of 100 seeds at cost 0.20) and the population recovers to about 120. With horizontal channels the same memes persist, the population falls to 19, and 4 of 100 runs collapse. That is the selfish-meme signature: a replicator that persists by contagion at its carriers' expense.
+- **Horizontal channels select for contagiousness when it is free.** With no contagion cost, transmissibility climbs from 0.45 to 0.56. The vertical-only row is the drift control: same mutation, but transmissibility no longer matters, and the mean stays at 0.45. With a cost of 0.20, transmissibility stays near 0.47, so the cost holds contagiousness in check.
+- **Contagion keeps alive the memes that host selection would delete.** With inheritance only, costly memes die out (98 of 100 seeds at cost 0.20) and the population recovers to about 120. With horizontal channels the same memes persist, the population falls to 19, and 4 of 100 runs collapse. Much of that drop is the direct energy drain of carrying the memes. What contagion adds is persistence: memes that host selection removes survive because they keep spreading. That is consistent with a selfish replicator, though this run does not show exploitation evolving under cost.
 - **The effect is weak and needs help.** Transmissibility rises about 0.1 over 4000 ticks, the means carry no intervals, and the preset sets `mutation.rate_scale = 6` so enough copies mutate. The "died out" column counts ties where neither side has carriers. That reading is inferred from the zero prevalence gap and the empty aggressive column.
 
 Full tables are in [`docs/results/parasite-sweep.md`](docs/results/parasite-sweep.md).
