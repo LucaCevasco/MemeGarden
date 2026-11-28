@@ -76,6 +76,10 @@ pub struct Metrics {
     pub population_by_trait: PopulationByTrait,
     pub meme_count: u32,
     pub meme_prevalence_by_kind: PrevalenceByKind,
+    /// Of the living carriers of each kind, the fraction that acquired it
+    /// horizontally (transmission or imitation) rather than by inheritance or
+    /// seeding. Separates contagion from hitchhiking on successful hosts.
+    pub horizontal_fraction_by_kind: PrevalenceByKind,
     /// Fraction of living agents carrying at least one meme with a recombinant
     /// ancestor. Hybrids are classified into coop/aggressive by behavior, so this
     /// is the only signal that surfaces "how much of the population runs on fused
@@ -97,13 +101,14 @@ pub struct Metrics {
 
 impl Metrics {
     pub fn csv_header() -> &'static str {
-        "tick,alive,food_count,meme_count,prevalence_cooperative,prevalence_defensive,prevalence_imitative,prevalence_aggressive,prevalence_punitive,prevalence_conformist,prevalence_mutant,hybrid_prevalence,hybrid_cooperative_fraction,diversity_shannon,dominance_top1,mean_energy,mean_age,transmissions,mutations,births,deaths"
+        "tick,alive,food_count,meme_count,prevalence_cooperative,prevalence_defensive,prevalence_imitative,prevalence_aggressive,prevalence_punitive,prevalence_conformist,prevalence_mutant,horizontal_cooperative,horizontal_defensive,horizontal_imitative,horizontal_aggressive,horizontal_punitive,horizontal_conformist,horizontal_mutant,hybrid_prevalence,hybrid_cooperative_fraction,diversity_shannon,dominance_top1,mean_energy,mean_age,transmissions,mutations,births,deaths"
     }
 
     pub fn to_csv_row(&self) -> String {
         let p = self.meme_prevalence_by_kind.as_array();
+        let h = self.horizontal_fraction_by_kind.as_array();
         format!(
-            "{},{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{},{},{},{}",
+            "{},{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{},{},{},{}",
             self.tick,
             self.alive,
             self.food_count,
@@ -115,6 +120,13 @@ impl Metrics {
             p[4],
             p[5],
             p[6],
+            h[0],
+            h[1],
+            h[2],
+            h[3],
+            h[4],
+            h[5],
+            h[6],
             self.hybrid_prevalence,
             self.hybrid_cooperative_fraction,
             self.diversity_shannon,
@@ -206,11 +218,14 @@ pub enum Event {
         agent: AgentId,
         cause: DeathCause,
     },
+    /// A horizontal move: pushed by `from` (transmission) or pulled by `to`
+    /// (imitation).
     Transmission {
         tick: u64,
         from: AgentId,
         to: AgentId,
         meme: MemeId,
+        channel: crate::meme::Channel,
     },
     Mutation {
         tick: u64,
@@ -294,6 +309,7 @@ mod tests {
             population_by_trait: PopulationByTrait::from_array([0; 4]),
             meme_count: 0,
             meme_prevalence_by_kind: PrevalenceByKind::from_array([0.0; 7]),
+            horizontal_fraction_by_kind: PrevalenceByKind::from_array([0.0; 7]),
             hybrid_prevalence: 0.0,
             hybrid_cooperative_fraction: 0.0,
             diversity_shannon: 0.0,

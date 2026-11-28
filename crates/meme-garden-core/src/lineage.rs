@@ -10,7 +10,21 @@ pub enum LineageOrigin {
     Starter,
     Mutation,
     Recombination,
+    Transmission,
+    Imitation,
     Inheritance,
+}
+
+impl From<crate::meme::Channel> for LineageOrigin {
+    fn from(c: crate::meme::Channel) -> Self {
+        use crate::meme::Channel;
+        match c {
+            Channel::Seed => LineageOrigin::Starter,
+            Channel::Transmission => LineageOrigin::Transmission,
+            Channel::Imitation => LineageOrigin::Imitation,
+            Channel::Inheritance => LineageOrigin::Inheritance,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -31,6 +31,7 @@ pub fn prototype(
         transmissibility,
         mutation_rate,
         cognitive_cost,
+        acquired_via: Default::default(),
     }
 }
 

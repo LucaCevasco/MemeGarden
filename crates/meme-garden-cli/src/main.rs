@@ -258,9 +258,9 @@ fn sweep(
         seeds.last().copied().unwrap_or(0)
     );
     println!(
-        "| ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | mean alive |"
+        "| ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | mean alive |"
     );
-    println!("|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|");
     for ablation in ablations {
         // Each seed is an independent deterministic run, so worker count changes
         // wall time only; chunks are joined back in seed order.
@@ -285,7 +285,7 @@ fn sweep(
         let e = Ensemble::from_outcomes(&outcomes);
         let (p, lo, hi) = e.cooperative_share();
         println!(
-            "| {} | {} | {} | {} | {} | {:.2} [{:.2}, {:.2}] | {:+.3} | {:.1} |",
+            "| {} | {} | {} | {} | {} | {:.2} [{:.2}, {:.2}] | {:+.3} | {:.2} | {:.2} | {:.1} |",
             ablation.label(),
             e.cooperative,
             e.aggressive,
@@ -295,6 +295,8 @@ fn sweep(
             lo,
             hi,
             e.mean_gap,
+            e.cooperative_horizontal,
+            e.aggressive_horizontal,
             e.mean_alive
         );
     }

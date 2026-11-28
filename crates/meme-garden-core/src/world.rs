@@ -6,7 +6,7 @@ use crate::action::Action;
 use crate::agent::{Agent, AgentId, AgentTrait, Position};
 use crate::config::SimConfig;
 use crate::lineage::{LineageGraph, LineageId, LineageOrigin};
-use crate::meme::{MemeId, MemeKind};
+use crate::meme::{Channel, MemeId, MemeKind};
 use crate::metrics::{
     shannon_diversity, top1_fraction, ClusterEntry, DeathCause, Event, ExtinctionScope, Metrics,
 };
@@ -287,8 +287,9 @@ impl Simulation {
         let perceptions = self.perception_phase();
         let decisions = self.policy_phase(&perceptions);
         let stances: Vec<Stance> = decisions.iter().map(|d| d.stance).collect();
-        let mut deaths = self.action_phase(&perceptions, &decisions, &stances);
-        let (transmissions, mutations) = self.transmission_phase(&stances);
+        let (mut deaths, imitations) = self.action_phase(&perceptions, &decisions, &stances);
+        let (pushed, mutations) = self.transmission_phase(&stances);
+        let transmissions = pushed + imitations;
         let births = self.reproduction_phase(&perceptions);
         deaths += self.death_phase();
         self.world_maintenance_phase();
@@ -302,7 +303,7 @@ impl Simulation {
     /// schema version + run identity before the first tick.
     pub fn emit_header(&mut self, run_id: String) {
         self.pending_events.push(Event::Header {
-            schema_version: 1,
+            schema_version: 2,
             run_id,
             core_version: crate::CORE_VERSION.to_string(),
         });
@@ -347,6 +348,19 @@ impl Simulation {
             out.push(p);
         }
         out
+    }
+
+    /// A fresh instance of `meme` arriving through `channel`, with its own id
+    /// and a lineage node recording the channel.
+    fn copy_meme(&mut self, meme: &crate::meme::Meme, channel: Channel) -> crate::meme::Meme {
+        let mut copy = meme.clone();
+        copy.id = MemeId(self.next_meme_id);
+        self.next_meme_id += 1;
+        copy.lineage_id = self
+            .lineage
+            .add(smallvec![meme.lineage_id], self.tick, channel.into());
+        copy.acquired_via = channel;
+        copy
     }
 
     /// How `viewer` sees `other`. Shared by perception and transmission so a
@@ -438,8 +452,9 @@ impl Simulation {
         perceptions: &[Perception],
         decisions: &[Decision],
         stances: &[Stance],
-    ) -> u32 {
+    ) -> (u32, u32) {
         let mut deaths = 0;
+        let mut imitations = 0;
         let metabolism = self.config.agents.metabolism;
         let max_energy = self.config.agents.max_energy;
         let energy_per_food = self.config.food.energy_per_food;
@@ -585,15 +600,23 @@ impl Simulation {
                             let adopt = pick
                                 .as_ref()
                                 .map_or(0.0, |m| self.adoption_probability(j, i, m, stances));
-                            if let Some(mut m) = pick.filter(|_| self.rng.gen_bool(adopt)) {
-                                m.id = MemeId(self.next_meme_id);
-                                self.next_meme_id += 1;
-                                m.lineage_id = self.lineage.add(
-                                    smallvec![m.lineage_id],
-                                    self.tick,
-                                    LineageOrigin::Inheritance,
-                                );
-                                let _ = self.try_acquire(i, m);
+                            if let Some(m) = pick.filter(|_| self.rng.gen_bool(adopt)) {
+                                let (from, to) = (self.agents[j].id, self.agents[i].id);
+                                let copy = self.copy_meme(&m, Channel::Imitation);
+                                let id = copy.id;
+                                if matches!(
+                                    self.try_acquire(i, copy),
+                                    AcquireOutcome::Accepted | AcquireOutcome::Replaced
+                                ) {
+                                    self.pending_events.push(Event::Transmission {
+                                        tick: self.tick,
+                                        from,
+                                        to,
+                                        meme: id,
+                                        channel: Channel::Imitation,
+                                    });
+                                    imitations += 1;
+                                }
                             }
                         }
                     }
@@ -603,7 +626,7 @@ impl Simulation {
             }
         }
 
-        deaths
+        (deaths, imitations)
     }
 
     /// Returns (transmissions_count, mutations_count) attributable to this phase.
@@ -639,14 +662,7 @@ impl Simulation {
                         continue;
                     }
 
-                    let mut child = meme.clone();
-                    child.id = MemeId(self.next_meme_id);
-                    self.next_meme_id += 1;
-                    child.lineage_id = self.lineage.add(
-                        smallvec![meme.lineage_id],
-                        self.tick,
-                        LineageOrigin::Inheritance,
-                    );
+                    let mut child = self.copy_meme(meme, Channel::Transmission);
 
                     // Roll mutation per the meme's per-instance rate.
                     if self.rng.gen_bool(child.mutation_rate) {
@@ -690,6 +706,7 @@ impl Simulation {
                                 from: i_id,
                                 to: to_id,
                                 meme: new_meme_id,
+                                channel: Channel::Transmission,
                             });
                             transmissions += 1;
                         }
@@ -818,14 +835,7 @@ impl Simulation {
                 let parent_inv = self.agents[parent_idx].inventory.clone();
                 for m in parent_inv {
                     if self.rng.gen_bool(inherit_prob) {
-                        let mut cm = m.clone();
-                        cm.id = MemeId(self.next_meme_id);
-                        self.next_meme_id += 1;
-                        cm.lineage_id = self.lineage.add(
-                            smallvec![m.lineage_id],
-                            self.tick,
-                            LineageOrigin::Inheritance,
-                        );
+                        let cm = self.copy_meme(&m, Channel::Inheritance);
                         let acquired_id = cm.id;
                         let outcome = self.try_acquire(child_idx, cm);
                         if matches!(outcome, AcquireOutcome::Accepted | AcquireOutcome::Replaced) {
@@ -854,7 +864,8 @@ impl Simulation {
                 && self.rng.gen_bool(0.2)
             {
                 let a = self.agents[i].inventory[0].clone();
-                let b = self.agents[j].inventory[0].clone();
+                let mut b = self.agents[j].inventory[0].clone();
+                b.acquired_via = Channel::Inheritance;
                 let new_id = MemeId(self.next_meme_id);
                 self.next_meme_id += 1;
                 let recombined = crate::mutation::recombine(
@@ -964,6 +975,7 @@ impl Simulation {
         let mut population_by_trait = [0u32; 4];
         // Carriers-per-kind: each agent contributes at most 1 to each kind it carries.
         let mut carriers_by_kind = [0u32; 7];
+        let mut horizontal_by_kind = [0u32; 7];
         let mut meme_count = 0u32;
         let mut any_meme_carrier = false;
         // Hybrids = memes with a recombinant ancestor. Tracked independently of
@@ -991,6 +1003,9 @@ impl Simulation {
                 if !seen[idx] {
                     seen[idx] = true;
                     carriers_by_kind[idx] += 1;
+                    if m.acquired_via.is_horizontal() {
+                        horizontal_by_kind[idx] += 1;
+                    }
                 }
                 if self.lineage.has_recombination_ancestor(m.lineage_id) {
                     carries_hybrid = true;
@@ -1029,6 +1044,13 @@ impl Simulation {
             };
         }
 
+        let mut horizontal = [0.0f32; 7];
+        for (i, slot) in horizontal.iter_mut().enumerate() {
+            if carriers_by_kind[i] > 0 {
+                *slot = horizontal_by_kind[i] as f32 / carriers_by_kind[i] as f32;
+            }
+        }
+
         let diversity = shannon_diversity(&prevalence);
         let dominance = top1_fraction(&prevalence);
         let mean_energy = if alive == 0 {
@@ -1049,6 +1071,7 @@ impl Simulation {
             population_by_trait: crate::metrics::PopulationByTrait::from_array(population_by_trait),
             meme_count,
             meme_prevalence_by_kind: crate::metrics::PrevalenceByKind::from_array(prevalence),
+            horizontal_fraction_by_kind: crate::metrics::PrevalenceByKind::from_array(horizontal),
             hybrid_prevalence,
             hybrid_cooperative_fraction,
             diversity_shannon: diversity,

@@ -104,6 +104,9 @@ pub struct SeedOutcome {
     pub alive: u32,
     pub cooperative: f32,
     pub aggressive: f32,
+    /// Fraction of each side's carriers that got the meme horizontally.
+    pub cooperative_horizontal: f32,
+    pub aggressive_horizontal: f32,
 }
 
 /// Run one seed to `horizon` under `ablation` and classify who leads at the end.
@@ -116,12 +119,19 @@ pub fn run_seed(cfg: &SimConfig, seed: u64, horizon: u32, ablation: Ablation) ->
         last = Some(sim.step());
         sim.events_drain();
     }
-    let (alive, coop, aggr) = last
+    let (alive, coop, aggr, coop_h, aggr_h) = last
         .map(|m| {
             let p = &m.meme_prevalence_by_kind;
-            (m.alive, p.cooperative, p.aggressive)
+            let h = &m.horizontal_fraction_by_kind;
+            (
+                m.alive,
+                p.cooperative,
+                p.aggressive,
+                h.cooperative,
+                h.aggressive,
+            )
         })
-        .unwrap_or((0, 0.0, 0.0));
+        .unwrap_or((0, 0.0, 0.0, 0.0, 0.0));
     let winner = if alive == 0 {
         Winner::Collapse
     } else if coop > aggr {
@@ -137,6 +147,8 @@ pub fn run_seed(cfg: &SimConfig, seed: u64, horizon: u32, ablation: Ablation) ->
         alive,
         cooperative: coop,
         aggressive: aggr,
+        cooperative_horizontal: coop_h,
+        aggressive_horizontal: aggr_h,
     }
 }
 
@@ -150,6 +162,10 @@ pub struct Ensemble {
     pub mean_alive: f32,
     /// Mean of `cooperative - aggressive` prevalence over surviving seeds.
     pub mean_gap: f32,
+    /// Mean horizontal fraction among each side's carriers, over seeds where
+    /// that side still has carriers.
+    pub cooperative_horizontal: f32,
+    pub aggressive_horizontal: f32,
 }
 
 impl Ensemble {
@@ -160,7 +176,16 @@ impl Ensemble {
         };
         let mut gap_sum = 0.0;
         let mut alive_sum = 0u64;
+        let (mut ch, mut cn, mut ah, mut an) = (0.0, 0u32, 0.0, 0u32);
         for o in outcomes {
+            if o.alive > 0 && o.cooperative > 0.0 {
+                ch += o.cooperative_horizontal;
+                cn += 1;
+            }
+            if o.alive > 0 && o.aggressive > 0.0 {
+                ah += o.aggressive_horizontal;
+                an += 1;
+            }
             alive_sum += o.alive as u64;
             match o.winner {
                 Winner::Cooperative => e.cooperative += 1,
@@ -178,6 +203,8 @@ impl Ensemble {
         } else {
             alive_sum as f32 / e.n as f32
         };
+        e.cooperative_horizontal = ch / cn.max(1) as f32;
+        e.aggressive_horizontal = ah / an.max(1) as f32;
         e.mean_gap = if survived == 0 {
             0.0
         } else {

@@ -156,6 +156,7 @@ pub fn recombine(
         transmissibility,
         mutation_rate,
         cognitive_cost,
+        acquired_via: b.acquired_via,
     }
 }
 

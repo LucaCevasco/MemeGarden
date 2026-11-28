@@ -113,3 +113,39 @@ fn extreme_scarcity_crashes_the_population_regardless_of_memes() {
         "high scarcity should leave under 5% of the founders alive, got mean {mean_alive}"
     );
 }
+
+#[test]
+fn acquisition_channel_tracks_how_each_carrier_got_its_meme() {
+    let horizontal_peak = |ablation: &str| {
+        let mut sim = Ablation::parse(ablation).unwrap().build(&cfg("low"), SEED);
+        let mut peak = 0.0f32;
+        let mut imitations = 0;
+        for _ in 0..300 {
+            let m = sim.step();
+            imitations += sim
+                .events_drain()
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        Event::Transmission {
+                            channel: meme::Channel::Imitation,
+                            ..
+                        }
+                    )
+                })
+                .count();
+            peak = peak.max(
+                m.horizontal_fraction_by_kind
+                    .as_array()
+                    .into_iter()
+                    .fold(0.0, f32::max),
+            );
+        }
+        (peak, imitations)
+    };
+    let (open_peak, open_imitations) = horizontal_peak("none");
+    assert!(open_peak > 0.0, "no carrier ever got a meme horizontally");
+    assert!(open_imitations > 0, "imitation never moved a meme");
+    assert_eq!(horizontal_peak("vertical-only"), (0.0, 0));
+}
