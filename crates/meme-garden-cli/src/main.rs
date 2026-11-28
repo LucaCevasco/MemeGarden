@@ -65,7 +65,7 @@ enum Cmd {
         seeds: u64,
         #[arg(long, default_value_t = 1)]
         seed_start: u64,
-        #[arg(long)]
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         ticks: Option<u32>,
         /// Ablation sets to compare, e.g. `none`, `placebo+equal-cost`, `vertical-only`.
         #[arg(

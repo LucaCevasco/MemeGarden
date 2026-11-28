@@ -49,36 +49,36 @@ Cooperative share of decided seeds, with the 95% Wilson interval:
 
 | Scarcity | none | placebo | equal-cost | null model | vertical-only |
 |---|---|---|---|---|---|
-| low | **0.75** [0.66, 0.82] | 0.52 [0.42, 0.62] | 0.67 [0.57, 0.75] | 0.47 [0.38, 0.57] | 0.71 [0.62, 0.79] |
-| mid | **0.70** [0.61, 0.79] | 0.70 [0.61, 0.79] | 0.61 [0.51, 0.70] | 0.52 [0.42, 0.61] | 0.56 [0.46, 0.66] |
-| high | 0.69 [0.51, 0.83] | 0.67 [0.49, 0.81] | 0.59 [0.39, 0.77] | 0.64 [0.46, 0.79] | 0.57 [0.25, 0.84] |
+| low | 0.51 [0.41, 0.60] | 0.61 [0.51, 0.70] | 0.52 [0.42, 0.62] | 0.53 [0.43, 0.62] | **0.65** [0.55, 0.74] |
+| mid | 0.54 [0.44, 0.64] | 0.59 [0.49, 0.68] | 0.51 [0.41, 0.60] | 0.46 [0.36, 0.56] | 0.56 [0.46, 0.66] |
+| high | 0.65 [0.43, 0.82] | 0.50 [0.31, 0.69] | 0.50 [0.28, 0.72] | 0.26 [0.13, 0.46] | 0.57 [0.25, 0.84] |
 
 The full tables, with ties, collapses, prevalence gaps, and acquisition channels, are in [`docs/results/sweep-matrix.md`](docs/results/sweep-matrix.md). `scripts/sweep-matrix.sh 100` regenerates them.
 
 What the controls say:
 
-- **Under abundant food, cooperative behavior wins on its merits.** The full model beats the placebo by 23 points (0.75 against 0.52), and the null model lands at 0.47.
-- **At mid scarcity, the edge is mostly price.** Memes that do nothing win as often as the full model (0.70), because the cooperative starter costs 0.02 energy per tick and the aggressive one 0.03. With equal costs, behavior adds about 9 points over the null model, inside overlapping intervals.
-- **Under high scarcity, the question stops being about memes.** 66 to 76 of 100 populations die out under every ablation, and the survivors are one or two agents, so those shares are noise.
-- **Cooperation spreads like a gene, aggression like a contagion.** In `low`, 52% of cooperative carriers got the meme horizontally, against 66% of aggressive carriers. Cutting horizontal channels barely moves cooperation's win-rate (0.71) but shrinks its prevalence lead from +0.37 to +0.06.
+- **With every channel open, neither meme wins.** In `low` and `mid` the full model sits at 0.51 and 0.54, inside the null model's range. Cooperative behavior gives its carriers no detectable edge.
+- **Cooperation wins when it can only pass from parent to child.** In `low`, `vertical-only` gives cooperation 0.65, the only interval in the table that clears 0.5. Cooperative hosts out-reproduce aggressive ones, and horizontal copying erases that advantage. That matches a classic result from cultural evolution: horizontal transmission undermines cooperation.
+- **The placebo column measures price.** Memes that do nothing still favor cooperation (0.61 in `low`), because the cooperative starter costs 0.02 energy per tick and the aggressive one 0.03. With equal costs that lead disappears.
+- **Under high scarcity, the question stops being about memes.** 73 to 82 of 100 populations die out under every ablation, and the survivors are one or two agents. The null model's 0.26 there rests on 23 decided seeds.
 
-An earlier version of this README reported 11/16, 8/16, and 1/16 from 16 seeds. Those counts were drift-dominated, counted ties as aggressive wins, and came from a model where a meme's target was never read. [`docs/trail/memetic-novelty.tsv`](docs/trail/memetic-novelty.tsv) records how each claim was retested.
+An earlier version of this README reported 11/16, 8/16, and 1/16 from 16 seeds. Those counts were drift, counted ties as aggressive wins, came from a model where a meme's target was never read, and carried a hidden bias. Conflict resolution weighted replacement by `strength`, which favored the cooperative starter (0.7) over the aggressive one (0.6) whatever the memes did. Reject and replace now split evenly. [`docs/trail/memetic-novelty.tsv`](docs/trail/memetic-novelty.tsv) records how each claim was retested.
 
 ## Do memes evolve to exploit their hosts?
 
-The design doc calls one category the most interesting: a meme that hurts its host but spreads well. The `parasitic-memes` preset makes that category reachable. Transmissibility mutates, `cognition.contagion_cost` charges the host for it, and `transmission.superinfection` lets a more contagious strain displace a resident one. `scripts/parasite-sweep.sh 100` sweeps the contagion cost over 100 seeds at horizon 4000:
+The design doc calls one category the most interesting: a meme that hurts its host but spreads well. The `parasitic-memes` preset makes that category reachable. Transmissibility mutates, `cognition.contagion_cost` charges the host for it, and `transmission.superinfection` lets a different strain of a carried kind displace the resident one, so a more contagious strain gets more chances to take over. `scripts/parasite-sweep.sh 100` sweeps the contagion cost over 100 seeds at horizon 4000:
 
 | Contagion cost | Channels | Transmissibility, coop / aggr (starts at 0.45) | Mean alive | Seeds where both memes died out |
 |---|---|---|---|---|
-| 0.00 | all | 0.55 / 0.57 | 84 | 0 |
-| 0.00 | vertical only | 0.45 / 0.45 | 119 | 16 |
-| 0.05 | all | 0.51 / 0.52 | 59 | 0 |
-| 0.05 | vertical only | 0.44 / 0.46 | 119 | 56 |
-| 0.20 | all | 0.47 / 0.47 | 17 (10 collapsed) | 0 |
-| 0.20 | vertical only | 0.45 / none left | 120 | 99 |
+| 0.00 | all | 0.56 / 0.56 | 83 | 0 |
+| 0.00 | vertical only | 0.45 / 0.45 | 119 | 19 |
+| 0.05 | all | 0.52 / 0.51 | 59 | 0 |
+| 0.05 | vertical only | 0.45 / 0.46 | 120 | 57 |
+| 0.20 | all | 0.47 / 0.48 | 19 (4 collapsed) | 2 |
+| 0.20 | vertical only | 0.45 / none left | 120 | 98 |
 
-- **Horizontal channels select for contagiousness.** With free contagion, transmissibility climbs from 0.45 to 0.55 to 0.57. When memes can only pass from parent to child, it stays flat. Host fitness alone does not reward spreading.
-- **Contagion keeps alive the memes that host selection would delete.** With inheritance only, costly memes die out (99 of 100 seeds at cost 0.20) and the population recovers to about 120. With horizontal channels the same memes persist, the population falls to 17, and 10 of 100 runs collapse. That is the selfish-meme signature: a replicator that persists by contagion at its carriers' expense.
+- **Horizontal channels select for contagiousness.** With free contagion, transmissibility climbs from 0.45 to 0.56. When memes can only pass from parent to child, it stays flat. Host fitness alone does not reward spreading.
+- **Contagion keeps alive the memes that host selection would delete.** With inheritance only, costly memes die out (98 of 100 seeds at cost 0.20) and the population recovers to about 120. With horizontal channels the same memes persist, the population falls to 19, and 4 of 100 runs collapse. That is the selfish-meme signature: a replicator that persists by contagion at its carriers' expense.
 - **The effect is weak and needs help.** Transmissibility rises about 0.1 over 4000 ticks, the means carry no intervals, and the preset sets `mutation.rate_scale = 6` so enough copies mutate. The "died out" column counts ties where neither side has carriers. That reading is inferred from the zero prevalence gap and the empty aggressive column.
 
 Full tables are in [`docs/results/parasite-sweep.md`](docs/results/parasite-sweep.md).
@@ -100,7 +100,7 @@ The simulator runs the full life-cycle described above and writes everything to 
 - **A headless mode** that produces byte-identical output to the TUI for the same seed.
 - **A self-describing run artifact**: every run writes its resolved config, a JSON-Lines event stream, and a flat CSV summary, all under `runs/<timestamp>-<name>/`.
 
-The whole thing has **67 tests**, runs **1000 ticks in under a second** in release mode, and is **bit-identical** across reruns with the same seed. The constitution that keeps it that way lives at [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
+The whole thing has **70 tests**, runs **1000 ticks in under a second** in release mode, and is **bit-identical** across reruns with the same seed. The constitution that keeps it that way lives at [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
 
 ---
 
@@ -278,7 +278,7 @@ Some memes can't sensibly coexist in the same agent — `Cooperative` and `Aggre
 
 | Param | Meaning |
 |---|---|
-| `recombine_share` | Fraction of contested acquires that fuse the two memes via recombination. The remaining share splits between reject and replace, weighted by relative `strength` — stronger new memes win replace rolls more often. |
+| `recombine_share` | Fraction of contested acquires that fuse the two memes via recombination. The remaining share splits evenly between reject and replace. |
 
 Default is `0.20`. Set to `0` to disable fusing entirely (everything becomes reject-or-replace). Set high to bias toward hybridization.
 
@@ -460,11 +460,12 @@ PRs that touch the simulator MUST address each principle in the description (eve
 cargo test --workspace
 ```
 
-67 tests across 14 integration files plus unit tests. The load-bearing ones:
+70 tests across 15 integration files plus unit tests. The load-bearing ones:
 
 - `world::tests::same_seed_same_metrics`: Principle I gate.
 - `crates/meme-garden-core/tests/grammar.rs`: every meme field changes behavior (target, move direction, trust signals, stances, kinship, superinfection).
 - `crates/meme-garden-core/tests/milestone.rs`: each ablation removes exactly the path it names, and channels are tracked.
+- `crates/meme-garden-core/tests/accounting.rs`: per-tick counters match the event stream, and `Birth` lists exactly the memes the child holds.
 - `crates/meme-garden-core/tests/drain_cadence.rs::drain_cadence_does_not_affect_outputs`: draining events on any cadence yields the same stream.
 - `crates/meme-garden-core/tests/lineage.rs::every_live_meme_traces_to_a_starter` — lineage closure invariant.
 - `crates/meme-garden-core/tests/mutation.rs::mutated_memes_stay_in_enum_ranges` — bounded-mutation invariant.

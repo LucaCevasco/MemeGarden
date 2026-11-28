@@ -112,3 +112,23 @@ fn with_override_sets_existing_keys_and_rejects_typos() {
     assert!(cfg.with_override("cognition.contagion_cost").is_err());
     assert!(cfg.with_override("run.horizon=\"soon\"").is_err());
 }
+
+#[test]
+fn new_knobs_are_range_checked() {
+    let cfg = SimConfig::from_toml_str(include_str!(
+        "../../../configs/presets/parasitic-memes.toml"
+    ))
+    .unwrap();
+    assert!(cfg.validate().is_ok());
+    for bad in [
+        "cognition.contagion_cost=-0.1",
+        "transmission.superinfection=1.5",
+        "mutation.rate_scale=-1.0",
+        "mutation.transmissibility_jitter_max=-0.1",
+    ] {
+        assert!(
+            cfg.with_override(bad).unwrap().validate().is_err(),
+            "{bad} passed validation"
+        );
+    }
+}

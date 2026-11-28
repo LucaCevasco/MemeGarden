@@ -131,7 +131,7 @@ parent's `effect` it inherits, so hybrids re-enter conflict resolution.
   probability `transmission.superinfection`. Without this, a carrier is immune
   to every strain of a kind it holds and variants never compete.
 - **Conflicting kind** (Cooperative against Aggressive): reject, replace, or
-  recombine, per `conflict.recombine_share` and relative strength.
+  recombine. `conflict.recombine_share` sets the recombine share, and reject and replace split the rest evenly.
 - **Otherwise**: accepted, evicting the oldest meme past `inventory_cap`.
 
 ## The six starter memes

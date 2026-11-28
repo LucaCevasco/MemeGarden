@@ -291,6 +291,10 @@ impl SimConfig {
         in_unit("attack.retaliation_chance", self.attack.retaliation_chance)?;
         in_unit("conflict.recombine_share", self.conflict.recombine_share)?;
         in_unit(
+            "transmission.superinfection",
+            self.transmission.superinfection,
+        )?;
+        in_unit(
             "agents.trait_mutation_rate",
             self.agents.trait_mutation_rate,
         )?;
@@ -304,6 +308,12 @@ impl SimConfig {
             "transmission.social_copying_bias_std",
             self.transmission.social_copying_bias_std,
         )?;
+        non_negative(
+            "mutation.transmissibility_jitter_max",
+            self.mutation.transmissibility_jitter_max,
+        )?;
+        non_negative("mutation.rate_scale", self.mutation.rate_scale)?;
+        non_negative("cognition.contagion_cost", self.cognition.contagion_cost)?;
 
         positive_u32("agents.count", self.agents.count)?;
         positive_u32("agents.max_age", self.agents.max_age)?;

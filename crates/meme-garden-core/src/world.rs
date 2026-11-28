@@ -60,10 +60,7 @@ enum AcquireOutcome {
     Skipped,
     Rejected,
     Replaced,
-    Recombined {
-        parents: (MemeId, MemeId),
-        child_meme_id: MemeId,
-    },
+    Recombined,
 }
 
 #[derive(Debug)]
@@ -237,14 +234,14 @@ impl Simulation {
             .position(|m| crate::meme::conflicts(m.kind, new_meme.kind));
 
         if let Some(j) = conflict_idx {
-            // Roll outcome. Strength weights the reject/replace split; the
-            // recombine slice is a fixed config knob carved off the top.
+            // Reject and replace split the non-recombine share evenly. Weighting
+            // them by strength made strength steer conflicts as well as
+            // behavior, so zeroing it in a placebo also handed every conflict
+            // to the incumbent.
             let old = self.agents[agent_idx].inventory[j].clone();
             let p_recombine = self.config.conflict.recombine_share.clamp(0.0, 1.0);
-            let p_replace_of_remainder =
-                new_meme.strength / (old.strength + new_meme.strength).max(f32::EPSILON);
             let r = self.rng.gen_u32() as f32 / u32::MAX as f32;
-            let p_replace = (1.0 - p_recombine) * p_replace_of_remainder;
+            let p_replace = (1.0 - p_recombine) * 0.5;
 
             if r < p_recombine {
                 let new_child_id = MemeId(self.next_meme_id);
@@ -257,13 +254,14 @@ impl Simulation {
                     &mut self.lineage,
                     self.tick,
                 );
-                let child_id = child.id;
+                self.pending_events.push(Event::Recombination {
+                    tick: self.tick,
+                    parents: (old.id, new_meme.id),
+                    child_meme: child.id,
+                });
                 self.agents[agent_idx].inventory.remove(j);
                 self.agents[agent_idx].inventory.push(child);
-                AcquireOutcome::Recombined {
-                    parents: (old.id, new_meme.id),
-                    child_meme_id: child_id,
-                }
+                AcquireOutcome::Recombined
             } else if r < p_recombine + p_replace {
                 let agent_id = self.agents[agent_idx].id;
                 self.agents[agent_idx].inventory.remove(j);
@@ -304,9 +302,9 @@ impl Simulation {
         let stances: Vec<Stance> = decisions.iter().map(|d| d.stance).collect();
         let (mut deaths, imitations) = self.action_phase(&perceptions, &decisions, &stances);
         let pushed = self.transmission_phase(&stances);
-        let mutations = std::mem::take(&mut self.mutations_this_tick);
         let transmissions = pushed + imitations;
         let births = self.reproduction_phase(&perceptions);
+        let mutations = std::mem::take(&mut self.mutations_this_tick);
         deaths += self.death_phase();
         self.world_maintenance_phase();
         let metrics = self.emit_metrics_phase(transmissions, mutations, deaths, births);
@@ -368,7 +366,34 @@ impl Simulation {
         out
     }
 
-    fn copy_meme(&mut self, meme: &crate::meme::Meme, channel: Channel) -> crate::meme::Meme {
+    /// Copy `source` into agent `idx` through `channel`. The copy may mutate on
+    /// the way; its `Mutation` event is emitted only if the carrier keeps it.
+    /// Returns the copy's id when kept.
+    fn acquire_copy(
+        &mut self,
+        idx: usize,
+        source: &crate::meme::Meme,
+        channel: Channel,
+    ) -> Option<MemeId> {
+        let (copy, mutation) = self.copy_meme(source, channel);
+        let id = copy.id;
+        match self.try_acquire(idx, copy) {
+            AcquireOutcome::Accepted | AcquireOutcome::Replaced | AcquireOutcome::Recombined => {
+                if let Some(event) = mutation {
+                    self.pending_events.push(event);
+                    self.mutations_this_tick += 1;
+                }
+                Some(id)
+            }
+            AcquireOutcome::Skipped | AcquireOutcome::Rejected => None,
+        }
+    }
+
+    fn copy_meme(
+        &mut self,
+        meme: &crate::meme::Meme,
+        channel: Channel,
+    ) -> (crate::meme::Meme, Option<Event>) {
         let mut copy = meme.clone();
         copy.id = MemeId(self.next_meme_id);
         self.next_meme_id += 1;
@@ -376,6 +401,7 @@ impl Simulation {
             .lineage
             .add(smallvec![meme.lineage_id], self.tick, channel.into());
         copy.acquired_via = channel;
+        let mut mutation = None;
         if self
             .rng
             .gen_bool(copy.mutation_rate * self.config.mutation.rate_scale)
@@ -391,16 +417,15 @@ impl Simulation {
                     self.tick,
                     LineageOrigin::Mutation,
                 );
-                self.pending_events.push(Event::Mutation {
+                mutation = Some(Event::Mutation {
                     tick: self.tick,
                     parent_meme,
                     child_meme: copy.id,
                     field,
                 });
-                self.mutations_this_tick += 1;
             }
         }
-        copy
+        (copy, mutation)
     }
 
     fn neighbor_info(&self, viewer: &Agent, other: &Agent) -> NeighborInfo {
@@ -637,12 +662,7 @@ impl Simulation {
                                 .map_or(0.0, |m| self.adoption_probability(j, i, m, stances));
                             if let Some(m) = pick.filter(|_| self.rng.gen_bool(adopt)) {
                                 let (from, to) = (self.agents[j].id, self.agents[i].id);
-                                let copy = self.copy_meme(&m, Channel::Imitation);
-                                let id = copy.id;
-                                if matches!(
-                                    self.try_acquire(i, copy),
-                                    AcquireOutcome::Accepted | AcquireOutcome::Replaced
-                                ) {
+                                if let Some(id) = self.acquire_copy(i, &m, Channel::Imitation) {
                                     self.pending_events.push(Event::Transmission {
                                         tick: self.tick,
                                         from,
@@ -697,39 +717,16 @@ impl Simulation {
                         continue;
                     }
 
-                    let child = self.copy_meme(meme, Channel::Transmission);
-
-                    // Acquire via shared helper — handles conflict resolution
-                    // (reject / replace / recombine) and inventory cap eviction.
-                    let to_id = self.agents[j].id;
-                    let new_meme_id = child.id;
-                    let outcome = self.try_acquire(j, child);
-                    match outcome {
-                        AcquireOutcome::Accepted | AcquireOutcome::Replaced => {
-                            self.pending_events.push(Event::Transmission {
-                                tick: self.tick,
-                                from: i_id,
-                                to: to_id,
-                                meme: new_meme_id,
-                                channel: Channel::Transmission,
-                            });
-                            transmissions += 1;
-                        }
-                        AcquireOutcome::Recombined {
-                            parents,
-                            child_meme_id,
-                        } => {
-                            self.pending_events.push(Event::Recombination {
-                                tick: self.tick,
-                                parents,
-                                child_meme: child_meme_id,
-                            });
-                            // A recombination still counts as a contact event
-                            // — credit it to the transmission counter so the
-                            // metric reflects "cross-agent meme moves."
-                            transmissions += 1;
-                        }
-                        AcquireOutcome::Rejected | AcquireOutcome::Skipped => {}
+                    let to = self.agents[j].id;
+                    if let Some(id) = self.acquire_copy(j, meme, Channel::Transmission) {
+                        self.pending_events.push(Event::Transmission {
+                            tick: self.tick,
+                            from: i_id,
+                            to,
+                            meme: id,
+                            channel: Channel::Transmission,
+                        });
+                        transmissions += 1;
                     }
                 }
             }
@@ -824,35 +821,14 @@ impl Simulation {
             let parent_id = self.agents[i].id;
             self.agents.push(child);
 
-            // Inherit memes via shared helper.
-            let mut inherited_memes: Vec<MemeId> = Vec::new();
             for parent_idx in [i, j] {
                 let parent_inv = self.agents[parent_idx].inventory.clone();
                 for m in parent_inv {
                     if self.rng.gen_bool(inherit_prob) {
-                        let cm = self.copy_meme(&m, Channel::Inheritance);
-                        let acquired_id = cm.id;
-                        let outcome = self.try_acquire(child_idx, cm);
-                        if matches!(outcome, AcquireOutcome::Accepted | AcquireOutcome::Replaced) {
-                            inherited_memes.push(acquired_id);
-                        }
-                        if let AcquireOutcome::Recombined {
-                            parents,
-                            child_meme_id,
-                        } = outcome
-                        {
-                            self.pending_events.push(Event::Recombination {
-                                tick: self.tick,
-                                parents,
-                                child_meme: child_meme_id,
-                            });
-                            inherited_memes.push(child_meme_id);
-                        }
+                        self.acquire_copy(child_idx, &m, Channel::Inheritance);
                     }
                 }
             }
-            // Optional recombination if both parents have at least one meme
-            // and the offspring still has room.
             if !self.agents[i].inventory.is_empty()
                 && !self.agents[j].inventory.is_empty()
                 && self.agents[child_idx].inventory.len() < inventory_cap
@@ -873,34 +849,24 @@ impl Simulation {
                     &mut self.lineage,
                     self.tick,
                 );
-                let rid = recombined.id;
-                // Route through try_acquire: recombinants now carry a behavioral
-                // kind (coop/aggressive), so a hybrid can conflict with a meme the
-                // child already inherited. A direct push would break the
-                // no-two-conflicting-memes invariant.
-                match self.try_acquire(child_idx, recombined) {
-                    AcquireOutcome::Accepted | AcquireOutcome::Replaced => {
-                        inherited_memes.push(rid);
-                        self.pending_events.push(Event::Recombination {
-                            tick: self.tick,
-                            parents: (a.id, b.id),
-                            child_meme: rid,
-                        });
-                    }
-                    AcquireOutcome::Recombined {
-                        parents,
-                        child_meme_id,
-                    } => {
-                        inherited_memes.push(child_meme_id);
-                        self.pending_events.push(Event::Recombination {
-                            tick: self.tick,
-                            parents,
-                            child_meme: child_meme_id,
-                        });
-                    }
-                    AcquireOutcome::Skipped | AcquireOutcome::Rejected => {}
+                let event = Event::Recombination {
+                    tick: self.tick,
+                    parents: (a.id, b.id),
+                    child_meme: recombined.id,
+                };
+                let at = self.pending_events.len();
+                if !matches!(
+                    self.try_acquire(child_idx, recombined),
+                    AcquireOutcome::Skipped | AcquireOutcome::Rejected
+                ) {
+                    self.pending_events.insert(at, event);
                 }
             }
+            let inherited_memes: Vec<MemeId> = self.agents[child_idx]
+                .inventory
+                .iter()
+                .map(|m| m.id)
+                .collect();
 
             self.pending_events.push(Event::Birth {
                 tick: self.tick,
