@@ -1,0 +1,46 @@
+┌ world · tick 299 · 10 ticks/s ─────────────────────────────┐┌ population ────────────────────────────────────────────────────┐
+│··   C     ·  C             C  ··           ·  ·          C ││agents  98 alive  (+0 born, -0 died this tick)                  │
+│ ·· C     C     CC                        A ···· ·    ·     ││energy  29.6 avg of 60 max   food 188 cells                     │
+│· ·   ·  C                ·      A    A              ··     ││memes   196 carried (2.0 per agent)                             │
+│                           ·                · ·     C    ·  ││tick    1 shares · 1 attacks · 1 spread · 0 copied · 0 mutated  │
+│· ·       C       ·     ·   C C ·   A        ·· ··      A   ││                                                                │
+│    ·· C      C                                 ·           │└────────────────────────────────────────────────────────────────┘
+│  ·           C            C ·     ·                 ·      │┌ % of agents carrying each meme · last 300 ticks ───────────────┐
+│                  ·                     A    C             ·││100%│┌───────────────┐                                          │
+│                     ·                  ·         C        ·││    ││cooperative 61%│                                          │
+│  C     C C         ···           A C       A       C       ││    ││aggressive 38% │    ⡀                     ⣀⣀⣀⣀⣀       ⢀⣀⢀ │
+│                   C  · ·   C ·  ·     · ·         ·      · ││    ││hybrid 59%⠤⠖⠛⠒⠦│⠔⠒⠚⠉⠉⠓⠖⠦⢀⠦⠤⠴⠒⠒⢀⣀⠴⣀⡤⠤⠤⠤⠤⠖⠚⠛⠁⠒⠁⣤⠉⠉⠉⠙⠓⠒⠒⠒⠋⠉⠉⠁│
+│C    · · ·    C                           ·     ·     ·     ││50% │└───────────────┘⠑⠲⠲⠤⡤⠖⣀⣀⣀⠤⠦⠦⠤⠤⠤⠒⠋⠊⠓⠉⠁⠉⠋⠛⠒⠒⠒⠒⠉⠉⠉⠁⠉⠑⠉⠑⠒⠦⣄⣀⣀⡀│
+│  C    ·  C             C   C··  · C    C        ·         C││    │⠉              ⣀⣀⣠⠤⠴⠒⠒⠋⠉                                   │
+│               ·    ·         A  ·       ··            ·  · ││    │   ⢀⣀⡤⠤⠒⠚⠛⠉⠉⠉⠉⠉⠁                                           │
+│A     A     · ·             C      · ·   · ··  ·  ·  C    C ││0%  │⡴⠚⠉⠉                                                       │
+│           ·· ·        ·       ·      M     ·               │└────────────────────────────────────────────────────────────────┘
+│ ·         ·                              ··   C    C       │┌ agent #125 · esc to unpick ────────────────────────────────────┐
+│       C ··    ·A·      A        ·  A                  C   ·││energy ███░░░░░░░ 20.6/60   age 246/800                         │
+│ ··    ·     CC     A                        ·     ··· ·   C││genes  generous   last tick shared energy with #137             │
+│      ·  A       ·       ··        AA                 · ·  ·││nearby 4 agents · 4 allies · 0 kin · trusts 2                   │
+│     ·     ·         A ·   · A   · A          ·C            ││memes (2) · ACTIVE = would vote for its action given what it    │
+│  C   ·     ·         · ···              A            · C  ·││sees now                                                        │
+│     ·     · A          · ··     ·     ·     ·              ││C When an ally is next to it, share energy with an ally. idle   │
+│     ·                ·   ·               A    C  · CC      ││  strength 0.70 · contagious 0.45 · mutates 5% · caught from a  │
+│ C          A             ·     ·            ·  ·           ││neighbor                                                        │
+│ ·        ·       ·         ··   ·    ·        ·            ││M When a stranger is next to it, ignore memes from strangers.   │
+│  ·A          A A  ··   C          A     ·      · A         ││idle                                                            │
+│·· · A                    ·       · ··       ···          · ││  strength 0.60 · contagious 0.45 · mutates 5% · copied from a  │
+│·       ·   A    A                 ·                 CCC    ││neighbor                                                        │
+│· ·· A  ·            C    C   C     A      A    ·        ·  ││                                                                │
+└────────────────────────────────────────────────────────────┘│                                                                │
+┌ each letter is an agent's main meme ───────────────────────┐│                                                                │
+│C cooperative A aggressive D defensive I imitative P        ││                                                                │
+│punitive F conformist M mutant o no meme · food             ││                                                                │
+└────────────────────────────────────────────────────────────┘│                                                                │
+┌────────────────────────────────────────────────────────────┐└────────────────────────────────────────────────────────────────┘
+│space pause  +/- speed  tab/arrows pick agent  esc unpick  m│┌ what #125 has been through ────────────────────────────────────┐
+│memes/agent  ? help  q quit                                 ││  299 #125 shared 3.0 energy with #137 (who got 4.5)            │
+└────────────────────────────────────────────────────────────┘│  286 #125 copied a mutant meme from #24                        │
+┌ one tick ──────────────────────────────────────────────────┐│  285 #125 shared 3.0 energy with #137 (who got 4.5)            │
+│look around → genes and memes propose actions → act → memes ││  262 #125 shared 3.0 energy with #137 (who got 4.5)            │
+│spread → couples breed → the old and starving die → food    ││  253 #150 shared 3.0 energy with #125 (who got 4.5)            │
+│regrows                                                     ││  249 #125 shared 3.0 energy with #137 (who got 4.5)            │
+│                                                            ││  248 #24 shared 3.0 energy with #125 (who got 4.5)             │
+└────────────────────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────┘
