@@ -195,3 +195,82 @@ impl Meme {
             && self.transmissibility == other.transmissibility
     }
 }
+
+impl Trigger {
+    pub fn describe(self) -> &'static str {
+        match self {
+            Trigger::Hungry => "when hungry",
+            Trigger::NearFood => "when food is next to it",
+            Trigger::NearAlly => "when an ally is next to it",
+            Trigger::NearStranger => "when a stranger is next to it",
+            Trigger::AttackedRecently => "after being attacked",
+            Trigger::SawAgentGainEnergy => "when it sees a well-fed agent",
+        }
+    }
+}
+
+impl TargetSelector {
+    pub fn describe(self) -> &'static str {
+        match self {
+            TargetSelector::Self_ => "itself",
+            TargetSelector::Kin => "kin",
+            TargetSelector::Ally => "an ally",
+            TargetSelector::Stranger => "a stranger",
+            TargetSelector::HighEnergyAgent => "a well-fed agent",
+            TargetSelector::LowEnergyAgent => "a starving agent",
+        }
+    }
+
+    fn describe_plural(self) -> &'static str {
+        match self {
+            TargetSelector::Self_ => "itself",
+            TargetSelector::Kin => "kin",
+            TargetSelector::Ally => "allies",
+            TargetSelector::Stranger => "strangers",
+            TargetSelector::HighEnergyAgent => "well-fed agents",
+            TargetSelector::LowEnergyAgent => "starving agents",
+        }
+    }
+}
+
+impl Meme {
+    /// The meme's rule as a plain sentence, e.g. "When an ally is next to it,
+    /// share energy with an ally."
+    pub fn describe(&self) -> String {
+        let t = self.target.describe();
+        let action = match self.effect {
+            Effect::MoveToward => format!("move toward {t}"),
+            Effect::MoveAway => format!("move away from {t}"),
+            Effect::Share => format!("share energy with {t}"),
+            Effect::Attack => format!("attack {t}"),
+            Effect::Imitate => format!("copy a meme from {t}"),
+            Effect::IncreaseTrust => format!("trust {t} more"),
+            Effect::DecreaseTrust => format!("trust {t} less"),
+            Effect::TransmitMeme => format!("push its memes on {}", self.target.describe_plural()),
+            Effect::RefuseInteraction => {
+                format!("ignore memes from {}", self.target.describe_plural())
+            }
+        };
+        let trigger = self.trigger.describe();
+        let mut first = trigger.chars();
+        let head = first.next().map(|c| c.to_ascii_uppercase()).unwrap_or(' ');
+        format!("{head}{}, {action}.", first.as_str())
+    }
+}
+
+#[cfg(test)]
+mod describe_tests {
+    use crate::starters;
+
+    #[test]
+    fn starters_read_as_sentences() {
+        assert_eq!(
+            starters::share_with_allies().describe(),
+            "When an ally is next to it, share energy with an ally."
+        );
+        assert_eq!(
+            starters::attack_low_energy_outsiders().describe(),
+            "When a stranger is next to it, attack a stranger."
+        );
+    }
+}

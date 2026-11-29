@@ -42,12 +42,7 @@ pub struct NoopProvider;
 
 impl MemeNamer for NoopProvider {
     fn name(&self, meme: &Meme) -> String {
-        format!(
-            "meme:{}:{:?}/{:?}",
-            meme.kind.label(),
-            meme.trigger,
-            meme.effect
-        )
+        meme.describe()
     }
 }
 

@@ -319,7 +319,7 @@ impl Simulation {
     /// schema version + run identity before the first tick.
     pub fn emit_header(&mut self, run_id: String) {
         self.pending_events.push(Event::Header {
-            schema_version: 2,
+            schema_version: 3,
             run_id,
             core_version: crate::CORE_VERSION.to_string(),
         });
@@ -550,6 +550,7 @@ impl Simulation {
                 continue;
             }
 
+            self.agents[i].last_action = decisions[i].action;
             match decisions[i].action {
                 Action::Move(dir) => {
                     let (dx, dy) = dir.delta();
@@ -591,17 +592,26 @@ impl Simulation {
                             // to a starving agent, so mutual aid creates net value.
                             let amount = share_amount.min(self.agents[i].energy);
                             let donor_id = self.agents[i].id;
+                            let before = self.agents[j].energy;
                             self.agents[i].energy -= amount;
-                            self.agents[j].energy = (self.agents[j].energy
-                                + amount * share_recipient_mult)
-                                .min(max_energy);
+                            self.agents[j].energy =
+                                (before + amount * share_recipient_mult).min(max_energy);
                             self.agents[j].adjust_trust(donor_id, 0.10);
+                            self.pending_events.push(Event::Share {
+                                tick: self.tick,
+                                from: donor_id,
+                                to: target,
+                                given: amount,
+                                received: self.agents[j].energy - before,
+                            });
                         }
                     }
                 }
                 Action::Attack(target) => {
                     if let Some(j) = self.id_to_index(target) {
                         if self.agents[j].alive {
+                            let at = self.pending_events.len();
+                            let mut retaliated = false;
                             self.agents[i].energy = (self.agents[i].energy - attack_cost).max(0.0);
                             let stolen = attack_steal.min(self.agents[j].energy);
                             self.agents[j].energy -= stolen;
@@ -624,6 +634,7 @@ impl Simulation {
                                 // Survivor strikes back: `energy_steal` damage to the
                                 // attacker (a deterrent — energy is destroyed, not
                                 // transferred). Makes unprovoked predation risky.
+                                retaliated = true;
                                 self.agents[i].energy =
                                     (self.agents[i].energy - attack_steal).max(0.0);
                                 if self.agents[i].energy <= 0.0 {
@@ -638,6 +649,16 @@ impl Simulation {
                                     });
                                 }
                             }
+                            self.pending_events.insert(
+                                at,
+                                Event::Attack {
+                                    tick: self.tick,
+                                    attacker,
+                                    victim: target,
+                                    stolen,
+                                    retaliated,
+                                },
+                            );
                         }
                     }
                 }

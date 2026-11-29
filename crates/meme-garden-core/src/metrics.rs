@@ -238,6 +238,22 @@ pub enum Event {
         meme: MemeId,
         channel: crate::meme::Channel,
     },
+    /// `received` can exceed `given` when `sharing.recipient_multiplier > 1`.
+    Share {
+        tick: u64,
+        from: AgentId,
+        to: AgentId,
+        given: f32,
+        received: f32,
+    },
+    /// A victim killed by the hit gets its own `Death` event right after.
+    Attack {
+        tick: u64,
+        attacker: AgentId,
+        victim: AgentId,
+        stolen: f32,
+        retaliated: bool,
+    },
     Mutation {
         tick: u64,
         parent_meme: MemeId,
@@ -279,6 +295,8 @@ impl Event {
             Event::Birth { .. } => "birth",
             Event::Death { .. } => "death",
             Event::Transmission { .. } => "transmission",
+            Event::Share { .. } => "share",
+            Event::Attack { .. } => "attack",
             Event::Mutation { .. } => "mutation",
             Event::Recombination { .. } => "recombination",
             Event::MemeForgotten { .. } => "meme_forgotten",
