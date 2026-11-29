@@ -661,7 +661,7 @@ fn draw_help(f: &mut Frame, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meme_garden_core::{SimConfig, Simulation};
+    use meme_garden_core::{Position, SimConfig, Simulation};
 
     fn app(ticks: u32) -> App {
         let cfg = SimConfig::from_toml_str(include_str!(
@@ -717,6 +717,21 @@ mod tests {
             assert!(s.contains(needle), "missing '{needle}' in:\n{s}");
         }
         assert!(s.contains(&format!("what #{} has been through", id.0)));
+    }
+
+    #[test]
+    fn moving_the_cursor_onto_an_empty_cell_unpicks() {
+        let mut app = app(10);
+        app.cycle_selection(true);
+        let (w, h) = (app.sim.grid.width as i32, app.sim.grid.height as i32);
+        let empty = (1..w)
+            .flat_map(|x| (0..h).map(move |y| Position::new(x, y)))
+            .find(|p| app.sim.agents.iter().all(|a| a.position != *p))
+            .expect("some cell is empty");
+        app.cursor = Position::new(empty.x - 1, empty.y);
+        app.move_cursor(Direction::East);
+        assert_eq!(app.cursor, empty);
+        assert_eq!(app.selected, None);
     }
 
     #[test]

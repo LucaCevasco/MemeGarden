@@ -30,7 +30,13 @@ pub fn mutate_in_place(meme: &mut Meme, rng: &mut SimRng, cfg: &MutationConfig) 
 
     // Pick exactly one field deterministically; this keeps the search space
     // sane and makes the resulting Event::Mutation cleanly attributable.
-    let pick = rng.gen_range_usize(0, 6);
+    // The mutation_rate field joins the roll only when it can move, so configs
+    // that leave it off keep the five-field odds and random stream.
+    let fields = if cfg.rate_jitter_max > 0.0 { 6 } else { 5 };
+    let pick = match rng.gen_range_usize(0, fields) {
+        4 if fields == 5 => 5,
+        p => p,
+    };
     let mut changed = false;
     let mut field = None;
 

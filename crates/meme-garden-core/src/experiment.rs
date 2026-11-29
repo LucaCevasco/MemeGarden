@@ -105,6 +105,7 @@ pub struct SeedOutcome {
     pub cooperative_transmissibility: f32,
     pub aggressive_transmissibility: f32,
     pub mean_mutation_rate: f32,
+    pub meme_count: u32,
 }
 
 pub fn run_seed(cfg: &SimConfig, seed: u64, horizon: u32, ablation: Ablation) -> SeedOutcome {
@@ -141,6 +142,7 @@ pub fn run_seed(cfg: &SimConfig, seed: u64, horizon: u32, ablation: Ablation) ->
         cooperative_transmissibility: last.mean_transmissibility_by_kind.cooperative,
         aggressive_transmissibility: last.mean_transmissibility_by_kind.aggressive,
         mean_mutation_rate: last.mean_mutation_rate,
+        meme_count: last.meme_count,
     }
 }
 
@@ -176,6 +178,8 @@ impl std::fmt::Display for MeanCi {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.n == 0 {
             write!(f, "n/a")
+        } else if self.n == 1 {
+            write!(f, "{:.3} (n=1)", self.mean)
         } else {
             write!(f, "{:.3}±{:.3}", self.mean, self.half_width)
         }
@@ -223,7 +227,7 @@ impl Ensemble {
                 ah.push(o.aggressive_horizontal);
                 at.push(o.aggressive_transmissibility);
             }
-            if o.mean_mutation_rate > 0.0 {
+            if o.meme_count > 0 {
                 rates.push(o.mean_mutation_rate);
             }
             alive_sum += o.alive as u64;

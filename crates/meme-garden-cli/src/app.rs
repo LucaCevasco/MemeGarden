@@ -162,14 +162,18 @@ impl App {
             (self.cursor.x + dx).clamp(0, w - 1),
             (self.cursor.y + dy).clamp(0, h - 1),
         );
-        if let Some(id) = self
+        match self
             .sim
             .agents
             .iter()
             .find(|a| a.position == self.cursor)
             .map(|a| a.id)
         {
-            self.select(id);
+            Some(id) => self.select(id),
+            None => {
+                self.selected = None;
+                self.obituary = None;
+            }
         }
     }
 
@@ -224,6 +228,15 @@ impl App {
             Some(k) => format!("a {k} meme"),
             None => "a meme".to_string(),
         }
+    }
+
+    fn carrier_of(&self, id: MemeId) -> Vec<AgentId> {
+        self.sim
+            .agents
+            .iter()
+            .filter(|a| a.inventory.iter().any(|m| m.id == id))
+            .map(|a| a.id)
+            .collect()
     }
 
     fn narrate(&mut self, e: &Event) -> Option<FeedLine> {
@@ -290,7 +303,11 @@ impl App {
                 let rule = self
                     .find_meme(child_meme)
                     .map_or(String::new(), |m| format!(" Now: {}", m.describe()));
-                line(tick, format!("A meme mutated {what}.{rule}"), vec![])
+                let who = self.carrier_of(child_meme);
+                let whose = who
+                    .first()
+                    .map_or("A meme".to_string(), |a| format!("A meme of #{}", a.0));
+                line(tick, format!("{whose} mutated {what}.{rule}"), who)
             }
             Event::Recombination {
                 tick, child_meme, ..
@@ -298,7 +315,11 @@ impl App {
                 let rule = self
                     .find_meme(child_meme)
                     .map_or(String::new(), |m| format!(" New rule: {}", m.describe()));
-                line(tick, format!("Two clashing memes fused.{rule}"), vec![])
+                let who = self.carrier_of(child_meme);
+                let whose = who
+                    .first()
+                    .map_or(String::new(), |a| format!(" in #{}", a.0));
+                line(tick, format!("Two clashing memes fused{whose}.{rule}"), who)
             }
             Event::Birth {
                 tick,

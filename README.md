@@ -49,18 +49,18 @@ Cooperative share of decided seeds, with the 95% Wilson interval:
 
 | Scarcity | none | placebo | equal-cost | null | vertical + equal-cost | vertical + null |
 |---|---|---|---|---|---|---|
-| low | 0.60 [0.53, 0.66] | 0.62 [0.55, 0.69] | 0.54 [0.47, 0.60] | 0.48 [0.41, 0.55] | 0.57 [0.50, 0.63] | 0.47 [0.40, 0.54] |
-| mid | 0.62 [0.55, 0.68] | 0.67 [0.60, 0.73] | 0.51 [0.44, 0.57] | 0.57 [0.50, 0.63] | 0.58 [0.51, 0.65] | 0.54 [0.47, 0.61] |
-| high | 0.54 [0.39, 0.68] | 0.56 [0.41, 0.71] | 0.57 [0.44, 0.70] | 0.44 [0.31, 0.58] | 0.61 [0.44, 0.76] | 0.44 [0.27, 0.63] |
+| low | 0.58 [0.51, 0.65] | 0.60 [0.53, 0.67] | 0.58 [0.51, 0.65] | 0.49 [0.42, 0.56] | 0.59 [0.52, 0.65] | 0.49 [0.42, 0.56] |
+| mid | 0.60 [0.53, 0.67] | 0.57 [0.50, 0.64] | 0.50 [0.43, 0.57] | 0.47 [0.41, 0.54] | 0.56 [0.49, 0.63] | 0.59 [0.52, 0.66] |
+| high | 0.65 [0.50, 0.78] | 0.60 [0.45, 0.72] | 0.53 [0.37, 0.68] | 0.37 [0.25, 0.51] | 0.61 [0.44, 0.76] | 0.44 [0.27, 0.63] |
 
 The full tables, with ties, collapses, prevalence gaps, acquisition channels, and a key to every column, are in [`docs/results/sweep-matrix.md`](docs/results/sweep-matrix.md). `scripts/sweep-matrix.sh` regenerates them.
 
 What the controls say:
 
-- **Cooperative behavior has no robust effect on who wins.** With equal costs, cooperation lands within a few points of the null model: +6 in `low`, −6 in `mid`, and an earlier version of the same code, which drew random numbers in a different order, gave +9 and +3. An effect that changes sign when only the random stream changes is not an effect at this sample size.
-- **The cooperative edge in the presets is price.** Memes that do nothing still favor cooperation (0.62 in `low`, 0.67 in `mid`) because the cooperative starter costs 0.02 energy per tick and the aggressive one 0.03. Equalizing costs removes 6 to 11 points.
-- **Horizontal copying doesn't change that picture.** With inheritance only and equal costs, the shares stay in the same range (0.57 and 0.58).
-- **Under high scarcity, the question stops being about memes.** 123 to 159 of 200 populations die out under every ablation, and the survivors are one or two agents, so those shares are noise.
+- **Cooperative behavior has no robust effect on who wins.** With equal costs, cooperation sits 9 points over the null model in `low` and 3 in `mid`, with overlapping intervals. A run that only drew random numbers in a different order gave +6 and −6. An effect that changes sign when only the random stream changes is not an effect at this sample size.
+- **The cooperative edge in the presets is price.** Memes that do nothing still favor cooperation (0.60 in `low`) because the cooperative starter costs 0.02 energy per tick and the aggressive one 0.03. Equalizing costs removes up to 10 points.
+- **Horizontal copying doesn't change that picture.** With inheritance only and equal costs, the shares stay in the same range (0.59 and 0.56).
+- **Under high scarcity, the question stops being about memes.** 123 to 160 of 200 populations die out under every ablation, and the survivors are one or two agents, so those shares are noise.
 
 An earlier version of this README reported 11/16, 8/16, and 1/16 from 16 seeds. Those counts were drift, counted ties as aggressive wins, came from a model where a meme's target was never read, and carried a hidden bias. Conflict resolution weighted replacement by `strength`, which favored the cooperative starter (0.7) over the aggressive one (0.6) whatever the memes did. Reject and replace now split evenly. [`docs/trail/memetic-novelty.tsv`](docs/trail/memetic-novelty.tsv) records how each claim was retested.
 
@@ -70,16 +70,16 @@ The design doc calls one category the most interesting: a meme that hurts its ho
 
 | Contagion cost | Transmissibility, all channels (starts at 0.45) | Mean alive, all channels | Mean alive, vertical only | Seeds where memes died out, vertical only |
 |---|---|---|---|---|
-| 0.00 | 0.71 ± 0.02 | 85 | 121 | 84 |
-| 0.01 | 0.67 ± 0.02 | 79 | 122 | 88 |
-| 0.02 | 0.65 ± 0.02 | 71 | 120 | 94 |
-| 0.05 | 0.58 ± 0.02 | 60 | 122 | 99 |
-| 0.20 | 0.47 ± 0.02 | 11 (41 of 100 collapsed) | 121 | 100 |
+| 0.00 | 0.74 ± 0.03 | 88 | 121 | 79 |
+| 0.01 | 0.71 ± 0.03 | 77 | 122 | 86 |
+| 0.02 | 0.68 ± 0.03 | 72 | 122 | 92 |
+| 0.05 | 0.61 ± 0.03 | 58 | 121 | 99 |
+| 0.20 | 0.48 ± 0.03 | 11 (36 of 100 collapsed) | 121 | 100 |
 
-Transmissibility is the mean over cooperative and aggressive memes, which agree within their intervals. With inheritance only it stays at 0.42 to 0.45 in the few seeds where memes survive.
+Transmissibility is the mean over cooperative and aggressive memes, which agree within their intervals. With inheritance only it stays at 0.43 to 0.47 in the few seeds where memes survive.
 
-- **Memes evolve to be more contagious even when their hosts pay for it.** Transmissibility climbs from 0.45 to 0.71 when contagion is free and still reaches 0.58 at a cost of 0.05 per unit. The vertical-only control rules out drift: same mutation, but transmissibility can't matter there, and it doesn't move.
-- **The hosts pay.** As the cost rises, the population falls from 85 to 60, while populations without horizontal channels stay at about 121 because their costly memes die out. At a cost of 0.20 contagiousness stops evolving, but the memes still persist by contagion and 41 of 100 populations collapse.
+- **Memes evolve to be more contagious even when their hosts pay for it.** Transmissibility climbs from 0.45 to 0.74 when contagion is free and still reaches 0.61 at a cost of 0.05 per unit. At cost 0 the vertical-only runs act as a drift control: transmissibility can't help a meme spread there, and it doesn't move. Mutation is rarer in those runs, since copies happen only at birth.
+- **The hosts pay.** As the cost rises, the population falls from 88 to 58, while populations without horizontal channels stay at about 121 because their costly memes die out. At a cost of 0.20 contagiousness stops evolving, but the memes still persist by contagion and 36 of 100 populations collapse.
 - **That is the selfish-meme pattern.** A replicator gets better at spreading at its carriers' expense, and survives only because it spreads. Part of the population loss is the direct drain of carrying memes, and that drain grows as transmissibility evolves upward.
 - **Caveats.** The preset sets `mutation.rate_scale = 6` so enough copies mutate in 8000 ticks, and `superinfection = 0.5` so strains compete. Without superinfection, transmissibility barely moves (see the decision trail).
 
@@ -102,7 +102,7 @@ The simulator runs the full life-cycle described above and writes everything to 
 - **A headless mode** that produces byte-identical output to the TUI for the same seed.
 - **A self-describing run artifact**: every run writes its resolved config, a JSON-Lines event stream, and a flat CSV summary, all under `runs/<timestamp>-<name>/`.
 
-The whole thing has **78 tests**, runs **1000 ticks in under a second** in release mode, and is **bit-identical** across reruns with the same seed. The constitution that keeps it that way lives at [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
+The whole thing has **79 tests**, runs **1000 ticks in under a second** in release mode, and is **bit-identical** across reruns with the same seed. The constitution that keeps it that way lives at [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
 
 ---
 
@@ -137,7 +137,7 @@ cargo run --release -p meme-garden-cli -- sweep \
 `meme-garden run` opens the live view. `meme-garden snapshot` prints the same screen as text after N ticks, which works without an interactive terminal. This is seed 3 of the low-scarcity preset after 300 ticks, with agent #125 picked:
 
 <details>
-<summary>Text snapshot (<code>meme-garden snapshot --preset cooperation-vs-selfish-low --seed 3 --ticks 300 --agent 125</code>)</summary>
+<summary>Text snapshot (<code>meme-garden snapshot --preset cooperation-vs-selfish-low --seed 3 --ticks 300 --agent 125 --width 128</code>)</summary>
 
 ```text
 ┌ world · tick 299 · 10 ticks/s ─────────────────────────────┐┌ population ────────────────────────────────────────────────────┐
@@ -195,7 +195,7 @@ What each part tells you:
 - **World.** Every letter is an agent, showing its main meme: `C` cooperative, `A` aggressive, `D` defensive, `I` imitative, `P` punitive, `F` conformist, `M` mutant (a meme whose effect has no clear side). `o` is an agent with no memes and `·` is food. The highlighted cell is the cursor.
 - **Population.** How many agents are alive, how many were born or died this tick, average energy, food, memes per agent, and this tick's shares, attacks, spreads, copies, and mutations.
 - **Chart.** The share of living agents that carry a cooperative or an aggressive meme, plus hybrids (memes descended from two fused parents), over the last 512 ticks.
-- **Most common memes.** Every meme alive, grouped by rule and written as a sentence, with its carriers, its contagiousness, and how many carriers caught it from a neighbor rather than inheriting it.
+- **Most common memes.** The most common memes alive (as many as fit), grouped by rule and written as a sentence, with its carriers, its contagiousness, and how many carriers caught it from a neighbor rather than inheriting it.
 - **Agent inspector.** Press `tab`, or move the cursor onto an agent with the arrows. You see its energy, age, genes, what it did last tick, who is around it, and each meme with its numbers, how it arrived, and whether it is **ACTIVE**, meaning its trigger and target are present so it votes for its action right now.
 - **Feed.** The latest events as sentences. With an agent picked, it shows only that agent's story.
 
@@ -530,7 +530,7 @@ PRs that touch the simulator MUST address each principle in the description (eve
 cargo test --workspace
 ```
 
-78 tests across 15 integration files, the TUI render tests, and unit tests. The load-bearing ones:
+79 tests across 15 integration files, the TUI render tests, and unit tests. The load-bearing ones:
 
 - `world::tests::same_seed_same_metrics`: Principle I gate.
 - `crates/meme-garden-core/tests/grammar.rs`: every meme field changes behavior (target, move direction, trust signals, stances, kinship, superinfection).

@@ -2,8 +2,8 @@ overrides: cognition.contagion_cost=0.0
 parasitic-memes: 100 seeds (1..=100), horizon 8000
 | ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | coop trans | aggr trans | mutation rate | mean alive |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| none | 56 | 43 | 1 | 0 | 0.57 [0.47, 0.66] | +0.117 | 0.79 | 0.81 | 0.710±0.023 | 0.701±0.026 | 0.050±0.000 | 85.2 |
-| vertical-only | 16 | 0 | 84 | 0 | 1.00 [0.81, 1.00] | +0.010 | 0.00 | 0.00 | 0.451±0.015 | 0.430±0.000 | 0.050±0.000 | 121.4 |
+| none | 63 | 37 | 0 | 0 | 0.63 [0.53, 0.72] | +0.198 | 0.79 | 0.79 | 0.733±0.022 | 0.748±0.026 | 0.050±0.000 | 87.7 |
+| vertical-only | 21 | 0 | 79 | 0 | 1.00 [0.85, 1.00] | +0.013 | 0.00 | 0.00 | 0.456±0.027 | 0.450 (n=1) | 0.050±0.000 | 121.0 |
 
 How to read this:
 - coop / aggr: seeds where that side's meme led among survivors at the horizon.
@@ -21,8 +21,8 @@ overrides: cognition.contagion_cost=0.01
 parasitic-memes: 100 seeds (1..=100), horizon 8000
 | ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | coop trans | aggr trans | mutation rate | mean alive |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| none | 56 | 44 | 0 | 0 | 0.56 [0.46, 0.65] | +0.096 | 0.76 | 0.77 | 0.663±0.023 | 0.671±0.023 | 0.050±0.000 | 79.2 |
-| vertical-only | 12 | 0 | 88 | 0 | 1.00 [0.76, 1.00] | +0.004 | 0.00 | 0.00 | 0.454±0.031 | n/a | 0.050±0.000 | 121.6 |
+| none | 62 | 38 | 0 | 0 | 0.62 [0.52, 0.71] | +0.220 | 0.77 | 0.82 | 0.720±0.024 | 0.695±0.030 | 0.050±0.000 | 77.4 |
+| vertical-only | 14 | 0 | 86 | 0 | 1.00 [0.78, 1.00] | +0.008 | 0.00 | 0.00 | 0.428±0.025 | n/a | 0.050±0.000 | 122.0 |
 
 How to read this:
 - coop / aggr: seeds where that side's meme led among survivors at the horizon.
@@ -40,8 +40,8 @@ overrides: cognition.contagion_cost=0.02
 parasitic-memes: 100 seeds (1..=100), horizon 8000
 | ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | coop trans | aggr trans | mutation rate | mean alive |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| none | 62 | 38 | 0 | 0 | 0.62 [0.52, 0.71] | +0.210 | 0.75 | 0.75 | 0.660±0.021 | 0.647±0.025 | 0.050±0.000 | 71.4 |
-| vertical-only | 6 | 0 | 94 | 0 | 1.00 [0.61, 1.00] | +0.002 | 0.00 | 0.00 | 0.421±0.067 | n/a | 0.050±0.000 | 120.3 |
+| none | 58 | 42 | 0 | 0 | 0.58 [0.48, 0.67] | +0.154 | 0.77 | 0.77 | 0.684±0.022 | 0.672±0.025 | 0.050±0.000 | 72.3 |
+| vertical-only | 8 | 0 | 92 | 0 | 1.00 [0.68, 1.00] | +0.004 | 0.00 | 0.00 | 0.445±0.043 | n/a | 0.050±0.000 | 121.6 |
 
 How to read this:
 - coop / aggr: seeds where that side's meme led among survivors at the horizon.
@@ -59,8 +59,8 @@ overrides: cognition.contagion_cost=0.05
 parasitic-memes: 100 seeds (1..=100), horizon 8000
 | ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | coop trans | aggr trans | mutation rate | mean alive |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| none | 63 | 37 | 0 | 0 | 0.63 [0.53, 0.72] | +0.220 | 0.69 | 0.70 | 0.581±0.018 | 0.569±0.023 | 0.050±0.000 | 59.7 |
-| vertical-only | 1 | 0 | 99 | 0 | 1.00 [0.21, 1.00] | +0.000 | 0.00 | 0.00 | 0.420±0.000 | n/a | 0.050±0.000 | 121.5 |
+| none | 58 | 42 | 0 | 0 | 0.58 [0.48, 0.67] | +0.126 | 0.72 | 0.72 | 0.615±0.021 | 0.611±0.025 | 0.050±0.000 | 57.8 |
+| vertical-only | 1 | 0 | 99 | 0 | 1.00 [0.21, 1.00] | +0.000 | 0.00 | 0.00 | 0.473 (n=1) | n/a | 0.050 (n=1) | 120.8 |
 
 How to read this:
 - coop / aggr: seeds where that side's meme led among survivors at the horizon.
@@ -78,8 +78,8 @@ overrides: cognition.contagion_cost=0.2
 parasitic-memes: 100 seeds (1..=100), horizon 8000
 | ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | coop trans | aggr trans | mutation rate | mean alive |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| none | 33 | 26 | 0 | 41 | 0.56 [0.43, 0.68] | +0.133 | 0.48 | 0.47 | 0.474±0.020 | 0.471±0.025 | 0.050±0.000 | 11.3 |
-| vertical-only | 0 | 0 | 100 | 0 | 0.00 [0.00, 1.00] | +0.000 | 0.00 | 0.00 | n/a | n/a | n/a | 121.0 |
+| none | 39 | 25 | 0 | 36 | 0.61 [0.49, 0.72] | +0.196 | 0.55 | 0.52 | 0.477±0.020 | 0.481±0.025 | 0.050±0.000 | 11.4 |
+| vertical-only | 0 | 0 | 100 | 0 | 0.00 [0.00, 1.00] | +0.000 | 0.00 | 0.00 | n/a | n/a | n/a | 121.1 |
 
 How to read this:
 - coop / aggr: seeds where that side's meme led among survivors at the horizon.

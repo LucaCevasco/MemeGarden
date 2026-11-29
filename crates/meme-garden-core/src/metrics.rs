@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent::AgentId;
 use crate::meme::MemeId;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PerKind {
     pub cooperative: f32,
     pub defensive: f32,
@@ -79,10 +79,13 @@ pub struct Metrics {
     /// Of the living carriers of each kind, the fraction that acquired it
     /// horizontally (transmission or imitation) rather than by inheritance or
     /// seeding.
+    #[serde(default)]
     pub horizontal_fraction_by_kind: PerKind,
     /// Mean `transmissibility` of living memes of each kind (0 when absent).
+    #[serde(default)]
     pub mean_transmissibility_by_kind: PerKind,
     /// Mean per-copy `mutation_rate` over all living memes (0 when none).
+    #[serde(default)]
     pub mean_mutation_rate: f32,
     /// Fraction of living agents carrying at least one meme with a recombinant
     /// ancestor. Hybrids are classified into coop/aggressive by behavior, so this
