@@ -111,6 +111,9 @@ pub struct MutationConfig {
     /// Multiplies every meme's per-copy `mutation_rate`.
     #[serde(default = "default_rate_scale")]
     pub rate_scale: f32,
+    /// Max ± delta on a meme's own `mutation_rate` when a mutation picks it.
+    #[serde(default)]
+    pub rate_jitter_max: f32,
 }
 
 fn default_rate_scale() -> f32 {
@@ -313,6 +316,7 @@ impl SimConfig {
             self.mutation.transmissibility_jitter_max,
         )?;
         non_negative("mutation.rate_scale", self.mutation.rate_scale)?;
+        non_negative("mutation.rate_jitter_max", self.mutation.rate_jitter_max)?;
         non_negative("cognition.contagion_cost", self.cognition.contagion_cost)?;
 
         positive_u32("agents.count", self.agents.count)?;
@@ -503,6 +507,7 @@ impl From<LegacySimConfig> for SimConfig {
                 enum_swap_probability: 0.20,
                 transmissibility_jitter_max: 0.0,
                 rate_scale: 1.0,
+                rate_jitter_max: 0.0,
             },
             conflict: ConflictConfig::default_value(),
             reproduction: ReproductionConfig {

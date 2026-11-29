@@ -12,7 +12,10 @@ meme-garden <subcommand> [args]
 ### `meme-garden run`
 
 Interactive TUI run. Opens the ratatui dashboard, advances the simulation each frame,
-and writes the same artifacts as the headless mode under `runs/`.
+and writes the header and tick records under `runs/`. Keys: `space` pause, `s` step,
+`+`/`-` speed, `tab`/`shift+tab`/arrows pick an agent, `esc` unpick, `m` switch the
+memes panel and the inspector, `?` help, `q` quit. README §Reading the screen
+explains each panel.
 
 ```text
 meme-garden run [--config <path>] [--seed <u64>] [--preset <name>] [--run-id <name>]
@@ -24,6 +27,41 @@ meme-garden run [--config <path>] [--seed <u64>] [--preset <name>] [--run-id <na
 - `--run-id <name>`: Overrides the default `<YYYYMMDD-HHMMSS>-<short-name>` run id.
 
 Exit code: 0 on clean shutdown, 1 on any error.
+
+### `meme-garden sweep`
+
+Runs a seed ensemble under each ablation and prints win-rates as a Markdown table,
+followed by a key to every column.
+
+```text
+meme-garden sweep [--config <path> | --preset <name>] [--seeds <n>] [--seed-start <u64>]
+                  [--ticks <u32>] [--ablation <set>,...] [--set <section.key=value>]...
+```
+
+- `--seeds` (default 100) and `--seed-start` (default 1) pick the seeds.
+- `--ticks` overrides `run.horizon`; it must be at least 1.
+- `--ablation` takes a comma list of sets, each `none` or a `+`-joined mix of
+  `placebo`, `equal-cost`, `vertical-only`. Default:
+  `none,placebo,equal-cost,placebo+equal-cost,vertical-only`.
+- `--set` overrides one config key for every run and may repeat. An unknown key fails.
+
+Output per ablation: coop / aggr / tie / collapse counts, the cooperative share with a
+95% Wilson interval, the mean prevalence gap, the horizontal fraction per side, mean
+transmissibility per side and mean mutation rate (mean ± 95% half-width), and mean
+population. Writes nothing to disk. Exit code 0, or 1 on a bad config or override.
+
+### `meme-garden snapshot`
+
+Runs N ticks without a terminal and prints one frame of the TUI as plain text.
+
+```text
+meme-garden snapshot [--config <path> | --preset <name>] [--seed <u64>] [--ticks <u32>]
+                     [--agent <id>] [--width <cols>] [--height <rows>] [--help-overlay]
+```
+
+- `--ticks` defaults to 200, `--width` to 130, `--height` to 46.
+- `--agent` opens the inspector on that agent, as if picked with tab.
+- `--help-overlay` shows the help popup.
 
 ### `meme-garden headless`
 
@@ -98,5 +136,5 @@ calls `RunAnalyst::summarize`, prints the result.
   pandas for now).
 - A `replay` subcommand that re-renders a finished run in the TUI without re-running
   the simulator.
-- A `sweep` subcommand that runs a parameter grid (the user can script this with shell
-  for now; baking it in is post-MVP).
+- A parameter-grid mode for `sweep` (today each `--set` applies to every run, so a
+  grid is a shell loop over `sweep` calls, as in `scripts/parasite-sweep.sh`).

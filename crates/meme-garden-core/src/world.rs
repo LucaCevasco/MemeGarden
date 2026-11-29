@@ -319,7 +319,7 @@ impl Simulation {
     /// schema version + run identity before the first tick.
     pub fn emit_header(&mut self, run_id: String) {
         self.pending_events.push(Event::Header {
-            schema_version: 2,
+            schema_version: 3,
             run_id,
             core_version: crate::CORE_VERSION.to_string(),
         });
@@ -328,42 +328,42 @@ impl Simulation {
     // ----- Phase implementations -----
 
     fn perception_phase(&self) -> Vec<Perception> {
-        let mut out = Vec::with_capacity(self.agents.len());
-        for a in &self.agents {
-            if !a.alive {
-                out.push(Perception::default());
-                continue;
-            }
-            let mut p = Perception {
-                agent_id: a.id,
-                position: a.position,
-                ..Default::default()
-            };
-
-            // Adjacent food cells.
-            for (dx, dy) in [(0, -1), (0, 1), (1, 0), (-1, 0)] {
-                let nx = a.position.x + dx;
-                let ny = a.position.y + dy;
-                if self.grid.has_food(nx, ny) {
-                    p.adjacent_food.push((nx, ny));
+        self.agents
+            .iter()
+            .map(|a| {
+                if a.alive {
+                    self.perceive(a)
+                } else {
+                    Perception::default()
                 }
+            })
+            .collect()
+    }
+
+    /// What `id` sees right now, as the policy phase would see it.
+    pub fn perception_of(&self, id: AgentId) -> Option<Perception> {
+        self.agent(id).map(|a| self.perceive(a))
+    }
+
+    fn perceive(&self, a: &Agent) -> Perception {
+        let mut p = Perception {
+            agent_id: a.id,
+            position: a.position,
+            ..Default::default()
+        };
+        for (dx, dy) in [(0, -1), (0, 1), (1, 0), (-1, 0)] {
+            let (nx, ny) = (a.position.x + dx, a.position.y + dy);
+            if self.grid.has_food(nx, ny) {
+                p.adjacent_food.push((nx, ny));
             }
-
-            for b in &self.agents {
-                if b.id != a.id && b.alive && crate::policy::in_range(a.position, b.position) {
-                    p.neighbors.push(self.neighbor_info(a, b));
-                }
-            }
-
-            p.hungry = a.energy < self.config.agents.starting_energy * 0.5;
-            p.attacked_recently = a
-                .last_attacked_tick
-                .map(|t| self.tick.saturating_sub(t) < 10)
-                .unwrap_or(false);
-
-            out.push(p);
         }
-        out
+        p.neighbors = self.neighborhood_of(a);
+        p.hungry = a.energy < self.config.agents.starting_energy * 0.5;
+        p.attacked_recently = a
+            .last_attacked_tick
+            .map(|t| self.tick.saturating_sub(t) < 10)
+            .unwrap_or(false);
+        p
     }
 
     /// Copy `source` into agent `idx` through `channel`. The copy may mutate on
@@ -426,6 +426,25 @@ impl Simulation {
             }
         }
         (copy, mutation)
+    }
+
+    /// Living neighbors of `id` within perception range, as `id` sees them.
+    pub fn neighborhood(&self, id: AgentId) -> Vec<NeighborInfo> {
+        self.agent(id)
+            .map_or_else(Vec::new, |a| self.neighborhood_of(a))
+    }
+
+    fn neighborhood_of(&self, viewer: &Agent) -> Vec<NeighborInfo> {
+        self.agents
+            .iter()
+            .filter(|b| b.id != viewer.id && b.alive)
+            .filter(|b| crate::policy::in_range(viewer.position, b.position))
+            .map(|b| self.neighbor_info(viewer, b))
+            .collect()
+    }
+
+    pub fn agent(&self, id: AgentId) -> Option<&Agent> {
+        self.id_to_index(id).map(|i| &self.agents[i])
     }
 
     fn neighbor_info(&self, viewer: &Agent, other: &Agent) -> NeighborInfo {
@@ -550,6 +569,7 @@ impl Simulation {
                 continue;
             }
 
+            self.agents[i].last_action = decisions[i].action;
             match decisions[i].action {
                 Action::Move(dir) => {
                     let (dx, dy) = dir.delta();
@@ -591,17 +611,26 @@ impl Simulation {
                             // to a starving agent, so mutual aid creates net value.
                             let amount = share_amount.min(self.agents[i].energy);
                             let donor_id = self.agents[i].id;
+                            let before = self.agents[j].energy;
                             self.agents[i].energy -= amount;
-                            self.agents[j].energy = (self.agents[j].energy
-                                + amount * share_recipient_mult)
-                                .min(max_energy);
+                            self.agents[j].energy =
+                                (before + amount * share_recipient_mult).min(max_energy);
                             self.agents[j].adjust_trust(donor_id, 0.10);
+                            self.pending_events.push(Event::Share {
+                                tick: self.tick,
+                                from: donor_id,
+                                to: target,
+                                given: amount,
+                                received: self.agents[j].energy - before,
+                            });
                         }
                     }
                 }
                 Action::Attack(target) => {
                     if let Some(j) = self.id_to_index(target) {
                         if self.agents[j].alive {
+                            let at = self.pending_events.len();
+                            let mut retaliated = false;
                             self.agents[i].energy = (self.agents[i].energy - attack_cost).max(0.0);
                             let stolen = attack_steal.min(self.agents[j].energy);
                             self.agents[j].energy -= stolen;
@@ -624,6 +653,7 @@ impl Simulation {
                                 // Survivor strikes back: `energy_steal` damage to the
                                 // attacker (a deterrent — energy is destroyed, not
                                 // transferred). Makes unprovoked predation risky.
+                                retaliated = true;
                                 self.agents[i].energy =
                                     (self.agents[i].energy - attack_steal).max(0.0);
                                 if self.agents[i].energy <= 0.0 {
@@ -638,6 +668,16 @@ impl Simulation {
                                     });
                                 }
                             }
+                            self.pending_events.insert(
+                                at,
+                                Event::Attack {
+                                    tick: self.tick,
+                                    attacker,
+                                    victim: target,
+                                    stolen,
+                                    retaliated,
+                                },
+                            );
                         }
                     }
                 }
@@ -941,6 +981,7 @@ impl Simulation {
         let mut horizontal_by_kind = [0u32; 7];
         let mut transmissibility_sum = [0.0f32; 7];
         let mut memes_by_kind = [0u32; 7];
+        let mut mutation_rate_sum = 0.0f32;
         let mut meme_count = 0u32;
         let mut any_meme_carrier = false;
         // Hybrids = memes with a recombinant ancestor. Tracked independently of
@@ -966,6 +1007,7 @@ impl Simulation {
                 meme_count += 1;
                 let idx = m.kind.idx();
                 transmissibility_sum[idx] += m.transmissibility;
+                mutation_rate_sum += m.mutation_rate;
                 memes_by_kind[idx] += 1;
                 if !seen[idx] {
                     seen[idx] = true;
@@ -1049,6 +1091,7 @@ impl Simulation {
             mean_transmissibility_by_kind: crate::metrics::PerKind::from_array(
                 mean_transmissibility,
             ),
+            mean_mutation_rate: mutation_rate_sum / meme_count.max(1) as f32,
             hybrid_prevalence,
             hybrid_cooperative_fraction,
             diversity_shannon: diversity,
@@ -1250,6 +1293,7 @@ mod tests {
                 enum_swap_probability: 0.2,
                 transmissibility_jitter_max: 0.0,
                 rate_scale: 1.0,
+                rate_jitter_max: 0.0,
             },
             conflict: ConflictConfig {
                 recombine_share: 0.20,

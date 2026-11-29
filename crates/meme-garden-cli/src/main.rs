@@ -78,6 +78,28 @@ enum Cmd {
         #[arg(long = "set")]
         overrides: Vec<String>,
     },
+    /// Print one frame of the TUI as plain text after N ticks (no terminal needed).
+    #[command(group = ArgGroup::new("source").required(false).args(["config", "preset"]))]
+    Snapshot {
+        #[arg(long, default_value = "configs/default.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long)]
+        seed: Option<u64>,
+        #[arg(long, default_value_t = 200)]
+        ticks: u32,
+        /// Inspect this agent id, as if picked with tab.
+        #[arg(long)]
+        agent: Option<u32>,
+        #[arg(long, default_value_t = 130)]
+        width: u16,
+        #[arg(long, default_value_t = 46)]
+        height: u16,
+        /// Show the help overlay.
+        #[arg(long)]
+        help_overlay: bool,
+    },
     /// List shipped preset configs under configs/presets/.
     ListPresets,
     /// Re-emit metrics from a finished run into an alternative shape.
@@ -146,6 +168,29 @@ fn main() -> Result<()> {
             &ablation,
             &overrides,
         ),
+        Cmd::Snapshot {
+            config,
+            preset,
+            seed,
+            ticks,
+            agent,
+            width,
+            height,
+            help_overlay,
+        } => {
+            let (cfg, _) = resolve_config(config, preset)?;
+            cfg.validate().with_context(|| "validating config")?;
+            let mut app = app::App::new(Simulation::new(cfg, seed), 10.0);
+            for _ in 0..ticks {
+                app.step_once();
+            }
+            if let Some(id) = agent {
+                app.select_id(meme_garden_core::AgentId(id));
+            }
+            app.show_help = help_overlay;
+            println!("{}", tui::render_text(&app, width, height));
+            Ok(())
+        }
         Cmd::ListPresets => list_presets(),
         Cmd::Export { run_dir, to } => export_cmd(run_dir, to),
         Cmd::Analyze { run_dir } => analyze_cmd(run_dir),
@@ -270,9 +315,9 @@ fn sweep(
         seeds.last().copied().unwrap_or(0)
     );
     println!(
-        "| ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | coop trans | aggr trans | mean alive |"
+        "| ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | coop trans | aggr trans | mutation rate | mean alive |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for ablation in ablations {
         let chunk = seeds.len().div_ceil(workers).max(1);
         let outcomes: Vec<_> = std::thread::scope(|s| {
@@ -295,7 +340,7 @@ fn sweep(
         let e = Ensemble::from_outcomes(&outcomes);
         let (p, lo, hi) = e.cooperative_share();
         println!(
-            "| {} | {} | {} | {} | {} | {:.2} [{:.2}, {:.2}] | {:+.3} | {:.2} | {:.2} | {:.2} | {:.2} | {:.1} |",
+            "| {} | {} | {} | {} | {} | {:.2} [{:.2}, {:.2}] | {:+.3} | {:.2} | {:.2} | {} | {} | {} | {:.1} |",
             ablation.label(),
             e.cooperative,
             e.aggressive,
@@ -309,9 +354,23 @@ fn sweep(
             e.aggressive_horizontal,
             e.cooperative_transmissibility,
             e.aggressive_transmissibility,
+            e.mutation_rate,
             e.mean_alive
         );
     }
+    println!(
+        "\nHow to read this:\n\
+- coop / aggr: seeds where that side's meme led among survivors at the horizon.\n\
+- tie: both sides equal (usually both extinct). collapse: everyone died.\n\
+- coop share: coop / (coop + aggr), with a 95% Wilson interval. 0.50 means no edge.\n\
+- mean gap: average of (coop prevalence - aggr prevalence) over surviving seeds.\n\
+- horiz: share of each side's carriers that caught the meme from a neighbor.\n\
+- trans: mean transmissibility of each side's memes. mutation rate: mean per-copy rate.\n\
+  Both show mean ± 95% half-width across seeds.\n\
+- Ablations: placebo = memes do nothing; equal-cost = same upkeep for every meme;\n\
+  vertical-only = memes pass only from parent to child. placebo+equal-cost is the\n\
+  null model and should sit near 0.50."
+    );
     Ok(())
 }
 

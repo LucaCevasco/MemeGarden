@@ -69,8 +69,15 @@ enum Category {
 struct Proposal {
     weight: f32,
     category: Category,
-    driver: Option<Effect>,
-    selector: Option<TargetSelector>,
+    source: Source,
+}
+
+/// Who proposed an option: the trait and baseline layer, or one meme with
+/// its effect and target selector.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    Genes,
+    Meme(Effect, TargetSelector),
 }
 
 fn category_of(effect: Effect) -> Option<Category> {
@@ -131,7 +138,7 @@ pub fn trigger_matches(trigger: Trigger, p: &Perception) -> bool {
     }
 }
 
-fn is_active(meme: &Meme, agent: &Agent, p: &Perception, cfg: &SimConfig) -> bool {
+pub fn is_active(meme: &Meme, agent: &Agent, p: &Perception, cfg: &SimConfig) -> bool {
     if meme.strength <= 0.0 || !trigger_matches(meme.trigger, p) {
         return false;
     }
@@ -154,8 +161,7 @@ pub fn compute_action(
     let base = |weight: f32, category: Category| Proposal {
         weight,
         category,
-        driver: None,
-        selector: None,
+        source: Source::Genes,
     };
 
     let mut move_w = 1.0;
@@ -205,8 +211,7 @@ pub fn compute_action(
             Some(category) => options.push(Proposal {
                 weight: strength,
                 category,
-                driver: Some(meme.effect),
-                selector: Some(meme.target),
+                source: Source::Meme(meme.effect, meme.target),
             }),
             None => {
                 let slot = match meme.effect {
@@ -241,7 +246,10 @@ pub fn compute_action(
         .neighbors
         .iter()
         .filter(|n| eligible(chosen.category, agent, p, cfg, n))
-        .filter(|n| chosen.selector.map_or(true, |s| selects(s, n)))
+        .filter(|n| match chosen.source {
+            Source::Genes => true,
+            Source::Meme(_, selector) => selects(selector, n),
+        })
         .collect();
     let lowest_energy = || {
         candidates
@@ -257,11 +265,13 @@ pub fn compute_action(
     };
 
     let action = match chosen.category {
-        Category::Move => match (chosen.driver, nearest()) {
-            (Some(Effect::MoveToward), Some(n)) => {
+        Category::Move => match (chosen.source, nearest()) {
+            (Source::Meme(Effect::MoveToward, _), Some(n)) => {
                 Action::Move(step_toward(p.position, n.position))
             }
-            (Some(Effect::MoveAway), Some(n)) => Action::Move(step_away(p.position, n.position)),
+            (Source::Meme(Effect::MoveAway, _), Some(n)) => {
+                Action::Move(step_away(p.position, n.position))
+            }
             _ => sample_move(p, rng),
         },
         Category::Eat => Action::Eat,
@@ -271,9 +281,11 @@ pub fn compute_action(
             .iter()
             .max_by(|a, b| a.energy.total_cmp(&b.energy))
             .map_or(Action::Idle, |n| Action::Imitate(n.id)),
-        Category::Signal => match (chosen.driver, nearest()) {
-            (Some(Effect::IncreaseTrust), Some(n)) => Action::Signal(n.id, TRUST_SIGNAL),
-            (Some(Effect::DecreaseTrust), Some(n)) => Action::Signal(n.id, -TRUST_SIGNAL),
+        Category::Signal => match (chosen.source, nearest()) {
+            (Source::Meme(Effect::IncreaseTrust, _), Some(n)) => Action::Signal(n.id, TRUST_SIGNAL),
+            (Source::Meme(Effect::DecreaseTrust, _), Some(n)) => {
+                Action::Signal(n.id, -TRUST_SIGNAL)
+            }
             _ => Action::Idle,
         },
         Category::Idle => Action::Idle,

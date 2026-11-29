@@ -106,15 +106,16 @@ The sample is drawn from `SimRng` (the only randomness source).
 ## How mutation works
 
 Every copy of a meme (transmission, imitation, or inheritance) mutates with
-probability `mutation_rate × mutation.rate_scale`. A mutation picks one of five
+probability `mutation_rate × mutation.rate_scale`. A mutation picks one of six
 fields:
 
 - `trigger`, `target`, or `effect` swaps to another variant with probability
   `mutation.enum_swap_probability`.
 - `strength` jitters within `±mutation.strength_jitter_max`.
 - `transmissibility` jitters within `±mutation.transmissibility_jitter_max`.
+- `mutation_rate` jitters within `±mutation.rate_jitter_max`.
 
-Scalars clamp to `[0.0, 1.0]`. `mutation_rate` and `cognitive_cost` stay fixed.
+Scalars clamp to `[0.0, 1.0]`. `cognitive_cost` stays fixed.
 
 `kind` tracks behavior, not ancestry: it is derived from `effect`
 (`share → Cooperative`, `attack → Aggressive`, `move_away → Defensive`,
@@ -133,6 +134,12 @@ parent's `effect` it inherits, so hybrids re-enter conflict resolution.
 - **Conflicting kind** (Cooperative against Aggressive): reject, replace, or
   recombine. `conflict.recombine_share` sets the recombine share, and reject and replace split the rest evenly.
 - **Otherwise**: accepted, evicting the oldest meme past `inventory_cap`.
+
+## Reading a meme
+
+`Meme::describe` turns the rule into a sentence, so `share_with_allies` reads
+"When an ally is next to it, share energy with an ally." The TUI, the run
+summary, and `NoopProvider`'s `MemeNamer` all use it.
 
 ## The six starter memes
 

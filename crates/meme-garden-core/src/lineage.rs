@@ -33,6 +33,10 @@ pub struct LineageNode {
     pub parents: SmallVec<[LineageId; 2]>,
     pub birth_tick: u64,
     pub origin: LineageOrigin,
+    /// This node or an ancestor is a recombination. Set once at insert so the
+    /// per-tick hybrid metric doesn't walk ancestry.
+    #[serde(default)]
+    pub hybrid: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -52,11 +56,16 @@ impl LineageGraph {
         origin: LineageOrigin,
     ) -> LineageId {
         let id = LineageId(self.nodes.len() as u32);
+        let hybrid = origin == LineageOrigin::Recombination
+            || parents
+                .iter()
+                .any(|p| self.get(*p).is_some_and(|n| n.hybrid));
         self.nodes.push(LineageNode {
             id,
             parents,
             birth_tick,
             origin,
+            hybrid,
         });
         id
     }
@@ -85,22 +94,7 @@ impl LineageGraph {
     /// Walks all parents (recombination nodes have two), so a hybrid that later
     /// mutates still counts as a hybrid.
     pub fn has_recombination_ancestor(&self, id: LineageId) -> bool {
-        // Iterative DFS with a visited guard; lineage is a DAG, not a tree.
-        let mut stack = vec![id];
-        let mut seen = std::collections::HashSet::new();
-        while let Some(current) = stack.pop() {
-            if !seen.insert(current) {
-                continue;
-            }
-            let Some(node) = self.get(current) else {
-                continue;
-            };
-            if node.origin == LineageOrigin::Recombination {
-                return true;
-            }
-            stack.extend(node.parents.iter().copied());
-        }
-        false
+        self.get(id).is_some_and(|n| n.hybrid)
     }
 
     /// Walk the parent chain (first parent only) until a Starter is reached.

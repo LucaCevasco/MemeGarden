@@ -52,7 +52,9 @@ Agent {
     age: u32,
     alive: bool,
     traits: Vec<AgentTrait>,     // small (≤ 4); inherited at birth
-    memory: AgentMemory,         // see below
+    last_attacked_tick: Option<u64>, // feeds the AttackedRecently trigger
+    parents: Option<[AgentId; 2]>,   // None for founders; drives the Kin selector
+    last_action: Action,             // what it did on its last tick alive
     trust: TrustMap,             // see below
     inventory: Vec<Meme>,        // ordered by insertion; bounded by config.cognition.inventory_cap
 }
@@ -73,18 +75,11 @@ enum AgentTrait { Generous, Cautious, Aggressive, Conformist }
 
 Bounded enumerated set. Trait inheritance and mutation lives in `mutation.rs`.
 
-#### 2b. `AgentMemory`
+#### 2b. Agent memory
 
-```text
-AgentMemory {
-    last_attacker: Option<AgentId>,
-    last_attacked_tick: Option<u64>,
-    saw_agent_gain_energy: Option<AgentId>,
-}
-```
-
-This is the **bounded** memory needed by the symbolic triggers. No general associative
-memory; no string storage.
+Memory is bounded to the fields above: `last_attacked_tick` and `parents`. An earlier
+`AgentMemory` struct also held `last_attacker` and `saw_agent_gain_energy`; nothing read
+the first and nothing wrote the second, so both were removed.
 
 #### 2c. `TrustMap`
 
@@ -306,6 +301,11 @@ a fresh RNG.
 
 A tick executes phases in this **fixed** order. Order is itself a determinism
 contract — reordering phases changes outputs and counts as a breaking change.
+
+> Processing order: phases 3 to 5 walk agents in a per-tick permutation drawn from
+> `SimRng` (constitution 1.1.0, Principle III), so no id acts first every tick. Policy
+> resolution now samples weighted proposals from traits and active memes; see
+> `docs/meme-grammar.md` for the current rule.
 
 1. **Perception phase**: For each `Agent` in `AgentId` order, compute the (read-only)
    perception of its neighborhood. No state changes. Populates a per-agent transient

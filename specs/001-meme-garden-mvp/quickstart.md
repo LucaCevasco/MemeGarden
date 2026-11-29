@@ -88,7 +88,15 @@ breach.
 
 ## 6. Sweep a single parameter
 
-Trivial shell loop until a `sweep` subcommand exists:
+For win-rates, use `sweep`, which runs many seeds under ablations:
+
+```sh
+cargo run --release -p meme-garden-cli -- sweep --preset cooperation-vs-selfish-low --seeds 100
+scripts/sweep-matrix.sh      # every milestone preset, 200 seeds, all ablations
+scripts/parasite-sweep.sh    # contagion cost vs. evolved transmissibility
+```
+
+To keep full artifacts for a few runs, loop over `headless`:
 
 ```sh
 for s in low mid high; do

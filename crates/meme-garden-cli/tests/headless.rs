@@ -54,7 +54,7 @@ fn headless_writes_required_artifacts() {
     reader.read_line(&mut first).unwrap();
     let v: serde_json::Value = serde_json::from_str(first.trim()).unwrap();
     assert_eq!(v.get("kind").and_then(|x| x.as_str()), Some("header"));
-    assert_eq!(v.get("schema_version").and_then(|x| x.as_u64()), Some(2));
+    assert_eq!(v.get("schema_version").and_then(|x| x.as_u64()), Some(3));
     assert_eq!(
         v.get("run_id").and_then(|x| x.as_str()),
         Some(run_id.as_str())

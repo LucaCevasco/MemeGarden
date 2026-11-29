@@ -65,6 +65,8 @@ pub struct Agent {
     pub last_attacked_tick: Option<u64>,
     /// Both parents for agents born in the run; `None` for the founding population.
     pub parents: Option<[AgentId; 2]>,
+    /// What the agent did on the most recent tick it was alive.
+    pub last_action: crate::action::Action,
     pub trust: TrustMap,
     pub inventory: Vec<Meme>,
 }
@@ -81,6 +83,7 @@ impl Agent {
             traits: SmallVec::new(),
             last_attacked_tick: None,
             parents: None,
+            last_action: crate::action::Action::Idle,
             trust: TrustMap::new(),
             inventory: Vec::new(),
         }

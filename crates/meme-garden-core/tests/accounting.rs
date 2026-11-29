@@ -50,3 +50,45 @@ fn birth_lists_exactly_the_memes_the_child_holds() {
     }
     assert!(births_with_memes > 0);
 }
+
+#[test]
+fn every_combat_death_follows_an_attack_that_names_the_dead() {
+    let mut sim = Simulation::new(cfg(), Some(7));
+    let (mut shares, mut attacks, mut combat_deaths) = (0, 0, 0);
+    for _ in 0..400 {
+        sim.step();
+        let mut fighters = BTreeSet::new();
+        for e in sim.events_drain() {
+            match e {
+                Event::Share { given, .. } => {
+                    assert!(given > 0.0);
+                    shares += 1;
+                }
+                Event::Attack {
+                    attacker, victim, ..
+                } => {
+                    fighters.insert(attacker);
+                    fighters.insert(victim);
+                    attacks += 1;
+                }
+                Event::Death {
+                    agent,
+                    cause: DeathCause::Combat,
+                    ..
+                } => {
+                    assert!(
+                        fighters.contains(&agent),
+                        "{agent:?} died in combat unannounced"
+                    );
+                    combat_deaths += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        shares > 0 && attacks > 0,
+        "shares {shares}, attacks {attacks}"
+    );
+    let _ = combat_deaths;
+}

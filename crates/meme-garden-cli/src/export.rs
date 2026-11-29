@@ -103,8 +103,8 @@ pub fn validate_jsonl(run_dir: &Path) -> Result<()> {
             .and_then(|x| x.as_str())
             .ok_or_else(|| anyhow!("line {}: missing 'kind'", i + 1))?;
         match kind {
-            "header" | "tick" | "birth" | "death" | "transmission" | "mutation"
-            | "recombination" | "meme_forgotten" | "meme_replaced" | "extinction"
+            "header" | "tick" | "birth" | "death" | "transmission" | "share" | "attack"
+            | "mutation" | "recombination" | "meme_forgotten" | "meme_replaced" | "extinction"
             | "cluster_snapshot" => {}
             other => return Err(anyhow!("line {}: unknown event kind '{other}'", i + 1)),
         }
@@ -127,27 +127,61 @@ pub fn summarize_markdown(run_dir: &Path) -> Result<String> {
         .last()
         .ok_or_else(|| anyhow!("no Tick records in {}", run_dir.display()))?;
 
+    let first = &history[0];
+    let pct = |x: f32| x * 100.0;
     let mut s = String::new();
     s.push_str(&format!("# Run summary — {}\n\n", run_dir.display()));
-    s.push_str(&format!("- ticks recorded: {}\n", history.len()));
-    s.push_str(&format!("- final alive: {}\n", last.alive));
-    s.push_str(&format!("- final food: {}\n", last.food_count));
     s.push_str(&format!(
-        "- final diversity (Shannon): {:.3}\n",
-        last.diversity_shannon
+        "- **Length**: {} ticks recorded (tick {} to {}).\n",
+        history.len(),
+        first.tick,
+        last.tick
     ));
     s.push_str(&format!(
-        "- final top1 dominance: {:.1}%\n",
-        last.dominance_top1_fraction * 100.0
+        "- **Population**: {} agents at the start, {} at the end. Mean energy at the end: {:.1}.\n",
+        first.alive, last.alive, last.mean_energy
     ));
     s.push_str(&format!(
-        "- final cooperative prevalence: {:.1}%\n",
-        last.meme_prevalence_by_kind.cooperative * 100.0
+        "- **Cooperative meme**: carried by {:.1}% of agents at the start, {:.1}% at the end. {:.0}% of current carriers caught it from a neighbor.\n",
+        pct(first.meme_prevalence_by_kind.cooperative),
+        pct(last.meme_prevalence_by_kind.cooperative),
+        pct(last.horizontal_fraction_by_kind.cooperative)
     ));
     s.push_str(&format!(
-        "- final aggressive prevalence: {:.1}%\n",
-        last.meme_prevalence_by_kind.aggressive * 100.0
+        "- **Aggressive meme**: carried by {:.1}% at the start, {:.1}% at the end. {:.0}% of current carriers caught it from a neighbor.\n",
+        pct(first.meme_prevalence_by_kind.aggressive),
+        pct(last.meme_prevalence_by_kind.aggressive),
+        pct(last.horizontal_fraction_by_kind.aggressive)
     ));
+    s.push_str(&format!(
+        "- **Hybrids**: {:.1}% of agents carry a meme descended from two fused parents.\n",
+        pct(last.hybrid_prevalence)
+    ));
+    s.push_str(&format!(
+        "- **Contagiousness**: cooperative memes {:.3}, aggressive memes {:.3} (starters begin at 0.45). Mean mutation rate {:.3}.\n",
+        last.mean_transmissibility_by_kind.cooperative,
+        last.mean_transmissibility_by_kind.aggressive,
+        last.mean_mutation_rate
+    ));
+    let (top_kind, top_share) = meme_garden_core::MemeKind::ALL
+        .iter()
+        .zip(last.meme_prevalence_by_kind.as_array())
+        .fold((None, 0.0f32), |best, (k, p)| {
+            if p > best.1 {
+                (Some(*k), p)
+            } else {
+                best
+            }
+        });
+    s.push_str(&format!(
+        "- **Diversity**: Shannon index {:.3} over meme kinds. The most common kind{} is carried by {:.1}% of agents.\n",
+        last.diversity_shannon,
+        top_kind.map_or(String::new(), |k| format!(" ({})", k.label())),
+        pct(top_share)
+    ));
+    s.push_str(
+        "\nOne run is one draw. To compare memes, run `meme-garden sweep` over many seeds.\n",
+    );
     s.push_str("\n## RunAnalyst\n\n");
     s.push_str(&prose);
     s.push('\n');
