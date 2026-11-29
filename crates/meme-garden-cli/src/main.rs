@@ -358,6 +358,19 @@ fn sweep(
             e.mean_alive
         );
     }
+    println!(
+        "\nHow to read this:\n\
+- coop / aggr: seeds where that side's meme led among survivors at the horizon.\n\
+- tie: both sides equal (usually both extinct). collapse: everyone died.\n\
+- coop share: coop / (coop + aggr), with a 95% Wilson interval. 0.50 means no edge.\n\
+- mean gap: average of (coop prevalence - aggr prevalence) over surviving seeds.\n\
+- horiz: share of each side's carriers that caught the meme from a neighbor.\n\
+- trans: mean transmissibility of each side's memes. mutation rate: mean per-copy rate.\n\
+  Both show mean ± 95% half-width across seeds.\n\
+- Ablations: placebo = memes do nothing; equal-cost = same upkeep for every meme;\n\
+  vertical-only = memes pass only from parent to child. placebo+equal-cost is the\n\
+  null model and should sit near 0.50."
+    );
     Ok(())
 }
 
