@@ -1,4 +1,3 @@
-mod app;
 mod export;
 mod runner;
 mod tui;
@@ -180,7 +179,7 @@ fn main() -> Result<()> {
         } => {
             let (cfg, _) = resolve_config(config, preset)?;
             cfg.validate().with_context(|| "validating config")?;
-            let mut app = app::App::new(Simulation::new(cfg, seed), 10.0);
+            let mut app = meme_garden_ui::App::new(Simulation::new(cfg, seed), 10.0);
             for _ in 0..ticks {
                 app.step_once();
             }
@@ -188,7 +187,7 @@ fn main() -> Result<()> {
                 app.select_id(meme_garden_core::AgentId(id));
             }
             app.show_help = help_overlay;
-            println!("{}", tui::render_text(&app, width, height));
+            println!("{}", meme_garden_ui::render_text(&app, width, height));
             Ok(())
         }
         Cmd::ListPresets => list_presets(),
@@ -236,7 +235,11 @@ fn run_tui(
     let mut writer = export::RunWriter::create(&run_id, &cfg)
         .with_context(|| format!("creating run dir for {run_id}"))?;
     let sim = Simulation::new(cfg.clone(), seed);
-    let mut app = app::App::new(sim, tps);
+    let mut app = meme_garden_ui::App::new(sim, tps);
+    app.controls = meme_garden_ui::Controls {
+        quit: true,
+        ..Default::default()
+    };
     // Header line first.
     app.sim.emit_header(run_id.clone());
     let header_events = app.sim.events_drain();

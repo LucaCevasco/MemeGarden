@@ -2,7 +2,9 @@
 resolver = "2"
 members = [
     "crates/meme-garden-core",
+    "crates/meme-garden-ui",
     "crates/meme-garden-cli",
+    "crates/meme-garden-web",
 ]
 
 [workspace.package]
@@ -18,7 +20,7 @@ rust-version = "1.75"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
-rand = "0.8"
+rand = { version = "0.8", default-features = false }
 rand_pcg = "0.3"
 thiserror = "1"
 tracing = "0.1"
@@ -26,13 +28,14 @@ smallvec = { version = "1", features = ["serde", "union"] }
 
 # CLI / TUI
 clap = { version = "4", features = ["derive"] }
-ratatui = "0.28"
-crossterm = "0.28"
+ratatui = { version = "0.30", default-features = false }
+crossterm = "0.29"
 anyhow = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Internal
 meme-garden-core = { path = "crates/meme-garden-core" }
+meme-garden-ui = { path = "crates/meme-garden-ui" }
 
 [profile.release]
 lto = "thin"

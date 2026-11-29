@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Meme Garden</title>
+    <link data-trunk rel="rust" data-bin="meme-garden-web" />
+    <style>
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: #0b0e0b;
+        color: #d8dcd8;
+        overflow: hidden;
+      }
+      /* ratzilla draws each terminal row as a <pre>; browsers give <pre> a
+         vertical margin that would double the row height. */
+      #grid pre {
+        margin: 0;
+      }
+      body {
+        font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body></body>
+</html>

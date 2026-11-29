@@ -1,0 +1,19 @@
+[package]
+name = "meme-garden-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Meme Garden in the browser: the same terminal screen, compiled to WebAssembly."
+publish = false
+
+[[bin]]
+name = "meme-garden-web"
+path = "src/main.rs"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+meme-garden-core = { workspace = true }
+meme-garden-ui = { workspace = true }
+ratzilla = "0.3"

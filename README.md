@@ -102,7 +102,7 @@ The simulator runs the full life-cycle described above and writes everything to 
 - **A headless mode** that produces byte-identical output to the TUI for the same seed.
 - **A self-describing run artifact**: every run writes its resolved config, a JSON-Lines event stream, and a flat CSV summary, all under `runs/<timestamp>-<name>/`.
 
-The whole thing has **79 tests**, runs **1000 ticks in under a second** in release mode, and is **bit-identical** across reruns with the same seed. The constitution that keeps it that way lives at [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
+The whole thing has **82 tests**, runs **1000 ticks in under a second** in release mode, and is **bit-identical** across reruns with the same seed. The constitution that keeps it that way lives at [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
 
 ---
 
@@ -132,6 +132,18 @@ cargo run --release -p meme-garden-cli -- sweep \
   --preset parasitic-memes --set cognition.contagion_cost=0.2
 ```
 
+### In the browser
+
+The same screen runs in a browser, compiled to WebAssembly. The simulation runs on your machine and no server does any work.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install trunk --version 0.21.14 --locked   # newer trunk needs Rust 1.96.1+
+scripts/web.sh                                    # then open http://127.0.0.1:8765
+```
+
+It has the same keys as the terminal, plus three more: click an agent to inspect it, `p` cycles through the presets, and `r` restarts with the next seed.
+
 ## Reading the screen
 
 `meme-garden run` opens the live view. `meme-garden snapshot` prints the same screen as text after N ticks, which works without an interactive terminal. This is seed 3 of the low-scarcity preset after 300 ticks, with agent #125 picked:
@@ -150,12 +162,12 @@ cargo run --release -p meme-garden-cli -- sweep \
 │ ·     ·        C  C       C·· ·           · C  · · · ·     │┌ % of agents carrying each meme · last 300 ticks ───────────────┐
 │              ·        C    ··          ·       ··          ││100%│┌───────────────┐                                          │
 │·   A  A · ·            CC    ··        ··  ·               ││    ││cooperative 62%│                                          │
-│ ·   A           C ·         ·      ·   C         · CC      ││    ││aggressive 38% │   ⢀⣀ ⢀  ⢀  ⢀ ⣀⣀⣀ ⡀⢀⣀⠔⠢⠤⠤⢄⡠⠤⠤⠶⠚⠒⠴⠒⠒⠤⡤⠤⢤⣀⢀⡀│
-│·                          ·       A·                       ││    ││hybrid 44%⠖⣀⣤⣄⡀│⠒⠒⠚⠁ ⠓⠃⠉⠉⠉⠉⠉⠉⠉⠁⠈⠈⠉⠉⠁                    ⠉⠁│
-│· ·             ··     ·           ·             ·     ·    ││50% │└───────────────┘⠒⠒⠢⢀⣀⡤⠴⠒⠚⠙⠋⠒⠛⠒⠦⠤⠤⠤⠤⠖⠦⠲⠤⠤⠴⠤⠤⠤⠤⠤⠔⠒⠤⠒⠢⠖⠒⠒⠙⠒⠛⠂│
-│·        ·    · ·      ·     ·   ·   ·  C      · ·          ││    │⠉           ⣀⣠⠤⠶⠒⠛⠒⠚⠁                ⠉⠑⠒⠚⠉⠉⠉⠉⠙⠚⠲⠒⠙⠒⠒⠉⠉⠉⠉   │
-│··                     ·        C     ·            ·        ││    │    ⢀⣄⡤⠤⠤⠤⠒⠶⠁                                              │
-│ C     ·    · C   C   ·  ··              C                  ││0%  │⡴⠒⠒⠋⠉                                                      │
+│ ·   A           C ·         ·      ·   C         · CC      ││    ││aggressive 38% │    ⡀               ⢀⡤⠤⣤⣤⣀⣀⣀⡠⠤⠶⠖⠦⠖⠶⢤⣀⣀⣀⡀  │
+│·                          ·       A·                       ││    ││hybrid 44%⡤⡄⢀⡀⣀│⠤⠤⠒⠊⠈⠓⠊⠉⠉⠉⠉⠙⠑⠉⠉⠉⠉⠉⠉⠉⠁                  ⠉⠉⠉│
+│· ·             ··     ·           ·             ·     ·    ││50% │└───────────────┘⠖⠒⠤⢄⢀⣀⣠⠴⠒⠒⠒⠒⠒⠒⢤⠤⣤⡤⡤⠤⠤⠤⠤⣤⠤⢤⡤⠤⢄⣀⠤⠦⠤⠤⠤⠤⠤⠤⠖⠒⠖⠒│
+│·        ·    · ·      ·     ·   ·   ·  C      · ·          ││    │⠁⠁           ⣀⣀⠤⠤⠖⠒⠲⠋⠉⠁             ⠈⠉⠓⠒⠚⠚⠋⠉⠉⠑⠒⠶⠦⠖⠦⠶⠚⠉⠉⠉⠁  │
+│··                     ·        C     ·            ·        ││    │     ⣀⣀⣀⣀⡤⡤⠤⠎⠁                                             │
+│ C     ·    · C   C   ·  ··              C                  ││0%  │⡠⠔⠒⠒⠋⠁                                                     │
 │   AC   C·    C      ·  ·   C       A A C              ·   C│└────────────────────────────────────────────────────────────────┘
 │           C  C ·      ·       A                ·     ·     │┌ agent #125 · esc to unpick ────────────────────────────────────┐
 │                                 C                 C  ·     ││energy █████░░░░░ 30.8/60   age 248/800                         │
@@ -178,7 +190,7 @@ cargo run --release -p meme-garden-cli -- sweep \
 └────────────────────────────────────────────────────────────┘│                                                                │
 ┌────────────────────────────────────────────────────────────┐└────────────────────────────────────────────────────────────────┘
 │space pause  +/- speed  tab/arrows pick agent  esc unpick  m│┌ what #125 has been through ────────────────────────────────────┐
-│memes/agent  ? help  q quit                                 ││  291 #119 passed an aggressive meme to #125                    │
+│memes/agent  ? help                                         ││  291 #119 passed an aggressive meme to #125                    │
 └────────────────────────────────────────────────────────────┘│  291 #125 replaced one of its memes with an aggressive meme    │
 ┌ one tick ──────────────────────────────────────────────────┐│  283 #125 copied a cooperative meme from #65                   │
 │look around → genes and memes propose actions → act → memes ││  283 #125 replaced one of its memes with a cooperative meme    │
@@ -205,7 +217,7 @@ Keys: `space` pause or run, `s` step while paused, `+` and `-` change speed, `ta
 
 ## Architecture
 
-The project is two Rust crates. **Core is pure** — no terminal, no network, no filesystem writes. The **CLI** wraps it, owns I/O, and presents the TUI or the headless runner.
+The project is four Rust crates. **Core is pure**: no terminal, no network, no filesystem writes, and it compiles to WebAssembly. **UI** holds the screen (state, input, ratatui drawing) without any terminal or clock. The **CLI** drives that screen with crossterm, owns file I/O, and runs headless jobs. **Web** drives the same screen in a browser with ratzilla.
 
 ```mermaid
 flowchart LR
@@ -446,20 +458,27 @@ crates/
       metrics.rs            Metrics + Event enum + shannon/top1 helpers
       ai.rs                 MemeNamer / ExperimentDesigner / RunAnalyst + NoopProvider
     tests/                  11 integration test files
-  meme-garden-cli/          binary: TUI + headless runner
+  meme-garden-ui/           the screen, shared by terminal and browser; no terminal or clock
+    src/
+      app.rs                App state: history, narrated feed, selection, keys, clicks, restart
+      view.rs               ratatui drawing: world, legend, stats, chart, memes, inspector, feed, help
+  meme-garden-cli/          binary: terminal UI + headless runner
     src/
       main.rs               clap subcommands (run | headless | sweep | snapshot | list-presets | export | analyze | experiment)
+      tui.rs                crossterm event loop around meme-garden-ui
       runner.rs             shared tick loop + default_run_id timestamp generator
       export.rs             RunWriter (JSONL + CSV + config.toml) + export helpers
-      app.rs                TUI state: history, narrated event feed, selection
-      tui.rs                ratatui rendering: world, legend, stats, chart, memes, inspector, feed, help
     tests/                  3 CLI integration test files (headless, sweep, export_roundtrip)
+  meme-garden-web/          binary (wasm32): meme-garden-ui in the browser via ratzilla
+    index.html, Trunk.toml  page and trunk build settings
+    src/web.rs              presets, window key/click listeners, DomBackend size fix
 configs/
   default.toml              baseline parameters
   presets/                  milestone presets (low/mid/high scarcity) + parasitic-memes
 scripts/
   sweep-matrix.sh           every milestone preset under the ablation matrix
   parasite-sweep.sh         contagion cost vs. evolved transmissibility
+  web.sh                    serve the browser version on http://127.0.0.1:8765
 docs/
   design.md                 long-term vision (north star, not spec)
   meme-grammar.md           the symbolic grammar in detail
@@ -530,13 +549,13 @@ PRs that touch the simulator MUST address each principle in the description (eve
 cargo test --workspace
 ```
 
-79 tests across 15 integration files, the TUI render tests, and unit tests. The load-bearing ones:
+82 tests across 15 integration files, the TUI render tests, and unit tests. The load-bearing ones:
 
 - `world::tests::same_seed_same_metrics`: Principle I gate.
 - `crates/meme-garden-core/tests/grammar.rs`: every meme field changes behavior (target, move direction, trust signals, stances, kinship, superinfection).
 - `crates/meme-garden-core/tests/milestone.rs`: each ablation removes exactly the path it names, and channels are tracked.
 - `crates/meme-garden-core/tests/accounting.rs`: per-tick counters match the event stream, and `Birth` lists exactly the memes the child holds.
-- `crates/meme-garden-cli/src/tui.rs` tests: the first screen shows the legend, labeled numbers, plain-language memes, and the feed; picking an agent shows its story; help explains the tick.
+- `crates/meme-garden-ui/src/view.rs` tests: the first screen shows the legend, labeled numbers, plain-language memes, and the feed; picking an agent shows its story; help explains the tick.
 - `crates/meme-garden-core/tests/drain_cadence.rs::drain_cadence_does_not_affect_outputs`: draining events on any cadence yields the same stream.
 - `crates/meme-garden-core/tests/lineage.rs::every_live_meme_traces_to_a_starter` — lineage closure invariant.
 - `crates/meme-garden-core/tests/mutation.rs::mutated_memes_stay_in_enum_ranges` — bounded-mutation invariant.

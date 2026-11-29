@@ -1,0 +1,9 @@
+[build]
+target = "index.html"
+
+[watch]
+watch = ["index.html", "src", "../meme-garden-ui/src", "../meme-garden-core/src", "../../configs/presets"]
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 8765

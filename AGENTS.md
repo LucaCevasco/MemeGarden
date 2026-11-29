@@ -6,7 +6,9 @@ This file targets agents other than Claude Code (Codex, Cursor, Aider, etc.). Cl
 
 - Rust 2021 workspace.
 - `crates/meme-garden-core` — simulation engine (library, no I/O beyond config parsing).
-- `crates/meme-garden-cli` — `clap` + `ratatui` TUI and a headless CSV runner.
+- `crates/meme-garden-ui` — the screen (state, input, ratatui drawing), shared by terminal and browser.
+- `crates/meme-garden-cli` — `clap` CLI: crossterm terminal UI and headless runs.
+- `crates/meme-garden-web` — the same screen in a browser (ratzilla + trunk, `scripts/web.sh`).
 - Current state: every meme field drives behavior, memes record their acquisition channel, transmissibility can evolve against a host cost, and the TUI explains what is happening. Outcome claims come from `meme-garden sweep` (seed ensembles with ablations and 95% intervals).
 - Long-term vision: [`docs/design.md`](docs/design.md). The MVP research question is whether cooperative memes survive against selfish ones under scarcity.
 
@@ -40,6 +42,6 @@ This file targets agents other than Claude Code (Codex, Cursor, Aider, etc.). Cl
 - Policy (how traits and memes pick an action): `policy.rs`.
 - Experiments and ablations: `experiment.rs`, driven by `meme-garden sweep`.
 - AI providers: a new crate that depends on `meme-garden-core` (never the reverse), implementing `ai::MemeNamer` / `ai::RunAnalyst`.
-- Visualization additions: `meme-garden-cli/src/tui.rs`.
+- Visualization additions: `meme-garden-ui/src/view.rs` and `app.rs` (shared by terminal and browser).
 
 See [`CLAUDE.md`](CLAUDE.md) for the same content with a few extra notes specific to Claude Code's tooling.

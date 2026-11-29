@@ -1,6 +1,10 @@
 <!--
 Sync Impact Report
 ==================
+Version change: 1.1.0 → 1.1.1 (2026-11-29)
+Bump rationale: Technical Constraints now list the four crates and state that
+the core compiles to wasm32. No principle changes (PATCH).
+
 Version change: 1.0.0 → 1.1.0 (2026-11-28)
 Bump rationale: Principle III now allows a per-tick permutation drawn from
 `SimRng` in addition to `AgentId` order. Processing in fixed id order let low ids
@@ -124,7 +128,9 @@ what it is actually learning.
 
 - **Language & toolchain**: Rust 2021 edition, stable toolchain pinned via
   `rust-toolchain.toml`. No nightly-only features without an amendment.
-- **Workspace shape**: Two crates today (`meme-garden-core`, `meme-garden-cli`).
+- **Workspace shape**: Four crates today (`meme-garden-core`, `meme-garden-ui`,
+  `meme-garden-cli`, `meme-garden-web`). The core must keep compiling to
+  `wasm32-unknown-unknown`, which Principle II already implies.
   New concerns get new crates rather than expanding the core. AI integrations,
   alternative visualizations, and persistence layers MUST land as separate crates.
 - **Error surfaces**: `thiserror` at library boundaries; `anyhow` permitted in
@@ -191,4 +197,4 @@ agents and contributors working day-to-day in the repo; this constitution is the
 authoritative source of *binding rules*. CLAUDE.md is expected to mirror the
 spirit of the principles here, but if the two disagree, this file governs.
 
-**Version**: 1.1.0 | **Ratified**: 2026-05-19 | **Last Amended**: 2026-11-28
+**Version**: 1.1.1 | **Ratified**: 2026-05-19 | **Last Amended**: 2026-11-29
