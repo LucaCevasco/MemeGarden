@@ -3,14 +3,14 @@ use std::collections::BTreeMap;
 use smallvec::{smallvec, SmallVec};
 
 use crate::action::Action;
-use crate::agent::{Agent, AgentId, AgentMemory, AgentTrait, Position};
+use crate::agent::{Agent, AgentId, AgentTrait, Position};
 use crate::config::SimConfig;
 use crate::lineage::{LineageGraph, LineageId, LineageOrigin};
-use crate::meme::{MemeId, MemeKind};
+use crate::meme::{Channel, MemeId, MemeKind};
 use crate::metrics::{
     shannon_diversity, top1_fraction, ClusterEntry, DeathCause, Event, ExtinctionScope, Metrics,
 };
-use crate::policy::{compute_action, NeighborInfo, Perception};
+use crate::policy::{compute_action, selects, Decision, NeighborInfo, Perception, Stance};
 use crate::rng::SimRng;
 use crate::starters;
 
@@ -60,10 +60,7 @@ enum AcquireOutcome {
     Skipped,
     Rejected,
     Replaced,
-    Recombined {
-        parents: (MemeId, MemeId),
-        child_meme_id: MemeId,
-    },
+    Recombined,
 }
 
 #[derive(Debug)]
@@ -82,6 +79,7 @@ pub struct Simulation {
     pending_events: Vec<Event>,
     extinction_population_emitted: bool,
     extinction_memes_emitted: bool,
+    mutations_this_tick: u32,
 }
 
 impl Simulation {
@@ -188,6 +186,7 @@ impl Simulation {
             pending_events: Vec::new(),
             extinction_population_emitted: false,
             extinction_memes_emitted: false,
+            mutations_this_tick: 0,
         }
     }
 
@@ -205,14 +204,27 @@ impl Simulation {
     /// Acquisition is the only path memes enter inventories, so conflict resolution
     /// lives in `try_acquire` and nowhere else.
     fn try_acquire(&mut self, agent_idx: usize, new_meme: crate::meme::Meme) -> AcquireOutcome {
-        // Already carry this exact kind? Same-direction same-kind memes don't
-        // duplicate (imitation already filters; this guards transmission too).
-        if self.agents[agent_idx]
+        if let Some(k) = self.agents[agent_idx]
             .inventory
             .iter()
-            .any(|m| m.kind == new_meme.kind)
+            .position(|m| m.kind == new_meme.kind)
         {
-            return AcquireOutcome::Skipped;
+            let resident = &self.agents[agent_idx].inventory[k];
+            if resident.same_strain(&new_meme)
+                || !self.rng.gen_bool(self.config.transmission.superinfection)
+            {
+                return AcquireOutcome::Skipped;
+            }
+            let old = resident.id;
+            let agent = self.agents[agent_idx].id;
+            self.pending_events.push(Event::MemeReplaced {
+                tick: self.tick,
+                agent,
+                old,
+                new: new_meme.id,
+            });
+            self.agents[agent_idx].inventory[k] = new_meme;
+            return AcquireOutcome::Replaced;
         }
 
         // Find a conflicting existing meme.
@@ -222,14 +234,14 @@ impl Simulation {
             .position(|m| crate::meme::conflicts(m.kind, new_meme.kind));
 
         if let Some(j) = conflict_idx {
-            // Roll outcome. Strength weights the reject/replace split; the
-            // recombine slice is a fixed config knob carved off the top.
+            // Reject and replace split the non-recombine share evenly. Weighting
+            // them by strength made strength steer conflicts as well as
+            // behavior, so zeroing it in a placebo also handed every conflict
+            // to the incumbent.
             let old = self.agents[agent_idx].inventory[j].clone();
             let p_recombine = self.config.conflict.recombine_share.clamp(0.0, 1.0);
-            let p_replace_of_remainder =
-                new_meme.strength / (old.strength + new_meme.strength).max(f32::EPSILON);
             let r = self.rng.gen_u32() as f32 / u32::MAX as f32;
-            let p_replace = (1.0 - p_recombine) * p_replace_of_remainder;
+            let p_replace = (1.0 - p_recombine) * 0.5;
 
             if r < p_recombine {
                 let new_child_id = MemeId(self.next_meme_id);
@@ -242,13 +254,14 @@ impl Simulation {
                     &mut self.lineage,
                     self.tick,
                 );
-                let child_id = child.id;
+                self.pending_events.push(Event::Recombination {
+                    tick: self.tick,
+                    parents: (old.id, new_meme.id),
+                    child_meme: child.id,
+                });
                 self.agents[agent_idx].inventory.remove(j);
                 self.agents[agent_idx].inventory.push(child);
-                AcquireOutcome::Recombined {
-                    parents: (old.id, new_meme.id),
-                    child_meme_id: child_id,
-                }
+                AcquireOutcome::Recombined
             } else if r < p_recombine + p_replace {
                 let agent_id = self.agents[agent_idx].id;
                 self.agents[agent_idx].inventory.remove(j);
@@ -285,14 +298,19 @@ impl Simulation {
     /// Phase order is part of the determinism contract; reordering changes outputs.
     pub fn step(&mut self) -> Metrics {
         let perceptions = self.perception_phase();
-        let actions = self.policy_phase(&perceptions);
-        let mut deaths = self.action_phase(&perceptions, &actions);
-        let (transmissions, mutations) = self.transmission_phase();
+        let decisions = self.policy_phase(&perceptions);
+        let stances: Vec<Stance> = decisions.iter().map(|d| d.stance).collect();
+        let (mut deaths, imitations) = self.action_phase(&perceptions, &decisions, &stances);
+        let pushed = self.transmission_phase(&stances);
+        let transmissions = pushed + imitations;
         let births = self.reproduction_phase(&perceptions);
+        let mutations = std::mem::take(&mut self.mutations_this_tick);
         deaths += self.death_phase();
         self.world_maintenance_phase();
         let metrics = self.emit_metrics_phase(transmissions, mutations, deaths, births);
         self.cluster_snapshot_maybe();
+        self.agents.retain(|a| a.alive);
+        debug_assert!(self.agents.windows(2).all(|w| w[0].id < w[1].id));
         self.tick += 1;
         metrics
     }
@@ -301,7 +319,7 @@ impl Simulation {
     /// schema version + run identity before the first tick.
     pub fn emit_header(&mut self, run_id: String) {
         self.pending_events.push(Event::Header {
-            schema_version: 1,
+            schema_version: 2,
             run_id,
             core_version: crate::CORE_VERSION.to_string(),
         });
@@ -331,38 +349,14 @@ impl Simulation {
                 }
             }
 
-            // Neighbors within Chebyshev radius 4. Stable order: ascending AgentId.
             for b in &self.agents {
-                if b.id == a.id || !b.alive {
-                    continue;
+                if b.id != a.id && b.alive && crate::policy::in_range(a.position, b.position) {
+                    p.neighbors.push(self.neighbor_info(a, b));
                 }
-                let dx = (b.position.x - a.position.x).abs();
-                let dy = (b.position.y - a.position.y).abs();
-                if dx > 4 || dy > 4 {
-                    continue;
-                }
-                let trust = a.trust_of(b.id);
-                let high_energy = b.energy >= self.config.agents.max_energy * 0.75;
-                let low_energy = b.energy <= self.config.agents.starting_energy * 0.5;
-                let shares_meme = a
-                    .inventory
-                    .iter()
-                    .any(|am| b.inventory.iter().any(|bm| bm.kind == am.kind));
-                p.neighbors.push(NeighborInfo {
-                    id: b.id,
-                    position: b.position,
-                    energy: b.energy,
-                    trust,
-                    is_kin: false, // Kin tracking is post-MVP; flagged false for now.
-                    shares_meme,
-                    high_energy,
-                    low_energy,
-                });
             }
 
             p.hungry = a.energy < self.config.agents.starting_energy * 0.5;
             p.attacked_recently = a
-                .memory
                 .last_attacked_tick
                 .map(|t| self.tick.saturating_sub(t) < 10)
                 .unwrap_or(false);
@@ -372,7 +366,120 @@ impl Simulation {
         out
     }
 
-    fn policy_phase(&mut self, perceptions: &[Perception]) -> Vec<Action> {
+    /// Copy `source` into agent `idx` through `channel`. The copy may mutate on
+    /// the way; its `Mutation` event is emitted only if the carrier keeps it.
+    /// Returns the copy's id when kept.
+    fn acquire_copy(
+        &mut self,
+        idx: usize,
+        source: &crate::meme::Meme,
+        channel: Channel,
+    ) -> Option<MemeId> {
+        let (copy, mutation) = self.copy_meme(source, channel);
+        let id = copy.id;
+        match self.try_acquire(idx, copy) {
+            AcquireOutcome::Accepted | AcquireOutcome::Replaced | AcquireOutcome::Recombined => {
+                if let Some(event) = mutation {
+                    self.pending_events.push(event);
+                    self.mutations_this_tick += 1;
+                }
+                Some(id)
+            }
+            AcquireOutcome::Skipped | AcquireOutcome::Rejected => None,
+        }
+    }
+
+    fn copy_meme(
+        &mut self,
+        meme: &crate::meme::Meme,
+        channel: Channel,
+    ) -> (crate::meme::Meme, Option<Event>) {
+        let mut copy = meme.clone();
+        copy.id = MemeId(self.next_meme_id);
+        self.next_meme_id += 1;
+        copy.lineage_id = self
+            .lineage
+            .add(smallvec![meme.lineage_id], self.tick, channel.into());
+        copy.acquired_via = channel;
+        let mut mutation = None;
+        if self
+            .rng
+            .gen_bool(copy.mutation_rate * self.config.mutation.rate_scale)
+        {
+            let outcome =
+                crate::mutation::mutate_in_place(&mut copy, &mut self.rng, &self.config.mutation);
+            if let (true, Some(field)) = (outcome.mutated, outcome.field) {
+                let parent_meme = copy.id;
+                copy.id = MemeId(self.next_meme_id);
+                self.next_meme_id += 1;
+                copy.lineage_id = self.lineage.add(
+                    smallvec![copy.lineage_id],
+                    self.tick,
+                    LineageOrigin::Mutation,
+                );
+                mutation = Some(Event::Mutation {
+                    tick: self.tick,
+                    parent_meme,
+                    child_meme: copy.id,
+                    field,
+                });
+            }
+        }
+        (copy, mutation)
+    }
+
+    fn neighbor_info(&self, viewer: &Agent, other: &Agent) -> NeighborInfo {
+        let trust = viewer.trust_of(other.id);
+        let shares_kind = viewer
+            .inventory
+            .iter()
+            .any(|vm| other.inventory.iter().any(|om| om.kind == vm.kind));
+        NeighborInfo {
+            id: other.id,
+            position: other.position,
+            energy: other.energy,
+            ally: trust > 0.0 || (trust == 0.0 && shares_kind),
+            is_kin: viewer.is_kin(other),
+            high_energy: other.energy >= self.config.agents.max_energy * 0.75,
+            low_energy: other.energy <= self.config.agents.starting_energy * 0.5,
+        }
+    }
+
+    fn adoption_probability(
+        &self,
+        src: usize,
+        dst: usize,
+        meme: &crate::meme::Meme,
+        stances: &[Stance],
+    ) -> f32 {
+        let cfg = &self.config.transmission;
+        let mut p = cfg.base_rate * meme.transmissibility * self.agents[dst].social_copying_bias;
+        if p <= 0.0 {
+            return 0.0;
+        }
+        if self.is_top_quartile_energy(src) {
+            p += cfg.prestige_boost;
+        }
+        if let Some((sel, s)) = stances[src].broadcast {
+            if selects(
+                sel,
+                &self.neighbor_info(&self.agents[src], &self.agents[dst]),
+            ) {
+                p *= 1.0 + s;
+            }
+        }
+        if let Some((sel, s)) = stances[dst].refuse {
+            if selects(
+                sel,
+                &self.neighbor_info(&self.agents[dst], &self.agents[src]),
+            ) {
+                p *= 1.0 - s;
+            }
+        }
+        p.clamp(0.0, 1.0)
+    }
+
+    fn policy_phase(&mut self, perceptions: &[Perception]) -> Vec<Decision> {
         let mut out = Vec::with_capacity(self.agents.len());
         // why: indexing both `self.agents` (mut borrow target via &mut self.rng)
         // and `perceptions` (immut borrow) in lockstep — can't use a single
@@ -380,7 +487,7 @@ impl Simulation {
         #[allow(clippy::needless_range_loop)]
         for i in 0..self.agents.len() {
             if !self.agents[i].alive {
-                out.push(Action::Idle);
+                out.push(Decision::default());
                 continue;
             }
             let action = compute_action(
@@ -400,8 +507,14 @@ impl Simulation {
     ///
     /// Returns the number of deaths attributable to this phase (starvation and
     /// combat).
-    fn action_phase(&mut self, perceptions: &[Perception], actions: &[Action]) -> u32 {
+    fn action_phase(
+        &mut self,
+        perceptions: &[Perception],
+        decisions: &[Decision],
+        stances: &[Stance],
+    ) -> (u32, u32) {
         let mut deaths = 0;
+        let mut imitations = 0;
         let metabolism = self.config.agents.metabolism;
         let max_energy = self.config.agents.max_energy;
         let energy_per_food = self.config.food.energy_per_food;
@@ -411,17 +524,17 @@ impl Simulation {
         let share_amount = self.config.sharing.share_amount;
         let share_recipient_mult = self.config.sharing.recipient_multiplier;
 
-        for i in 0..self.agents.len() {
+        for i in self.shuffled_indices() {
             if !self.agents[i].alive {
                 continue;
             }
             self.agents[i].age += 1;
             self.agents[i].energy -= metabolism;
-            // Cognitive cost from inventory.
+            let contagion_cost = self.config.cognition.contagion_cost;
             let cog: f32 = self.agents[i]
                 .inventory
                 .iter()
-                .map(|m| m.cognitive_cost)
+                .map(|m| m.cognitive_cost + contagion_cost * m.transmissibility)
                 .sum();
             self.agents[i].energy -= cog;
             if self.agents[i].energy <= 0.0 {
@@ -437,7 +550,7 @@ impl Simulation {
                 continue;
             }
 
-            match actions[i] {
+            match decisions[i].action {
                 Action::Move(dir) => {
                     let (dx, dy) = dir.delta();
                     let nx = self.agents[i].position.x + dx;
@@ -495,8 +608,7 @@ impl Simulation {
                             self.agents[i].energy =
                                 (self.agents[i].energy + stolen).min(max_energy);
                             let attacker = self.agents[i].id;
-                            self.agents[j].memory.last_attacker = Some(attacker);
-                            self.agents[j].memory.last_attacked_tick = Some(self.tick);
+                            self.agents[j].last_attacked_tick = Some(self.tick);
                             self.agents[j].adjust_trust(attacker, -0.30);
                             if self.agents[j].energy <= 0.0 {
                                 self.agents[j].energy = 0.0;
@@ -545,34 +657,38 @@ impl Simulation {
                                         .any(|mine| mine.kind == m.kind)
                                 })
                                 .cloned();
-                            if let Some(mut m) = pick {
-                                m.id = MemeId(self.next_meme_id);
-                                self.next_meme_id += 1;
-                                m.lineage_id = self.lineage.add(
-                                    smallvec![m.lineage_id],
-                                    self.tick,
-                                    LineageOrigin::Inheritance,
-                                );
-                                let _ = self.try_acquire(i, m);
+                            let adopt = pick
+                                .as_ref()
+                                .map_or(0.0, |m| self.adoption_probability(j, i, m, stances));
+                            if let Some(m) = pick.filter(|_| self.rng.gen_bool(adopt)) {
+                                let (from, to) = (self.agents[j].id, self.agents[i].id);
+                                if let Some(id) = self.acquire_copy(i, &m, Channel::Imitation) {
+                                    self.pending_events.push(Event::Transmission {
+                                        tick: self.tick,
+                                        from,
+                                        to,
+                                        meme: id,
+                                        channel: Channel::Imitation,
+                                    });
+                                    imitations += 1;
+                                }
                             }
                         }
                     }
                 }
+                Action::Signal(target, delta) => self.agents[i].adjust_trust(target, delta),
                 Action::Idle => {}
             }
         }
 
-        deaths
+        (deaths, imitations)
     }
 
-    /// Returns (transmissions_count, mutations_count) attributable to this phase.
-    fn transmission_phase(&mut self) -> (u32, u32) {
+    fn transmission_phase(&mut self, stances: &[Stance]) -> u32 {
         let mut transmissions = 0;
-        let mut mutations = 0;
-        let base_rate = self.config.transmission.base_rate;
-        let prestige_boost = self.config.transmission.prestige_boost;
+        let superinfection = self.config.transmission.superinfection;
 
-        for i in 0..self.agents.len() {
+        for i in self.shuffled_indices() {
             if !self.agents[i].alive || self.agents[i].inventory.is_empty() {
                 continue;
             }
@@ -580,111 +696,42 @@ impl Simulation {
             let inv = self.agents[i].inventory.clone();
             let i_pos = self.agents[i].position;
             let i_id = self.agents[i].id;
-
-            // Determine if this agent is "high-prestige" (top quartile energy among living).
-            let prestige = self.is_top_quartile_energy(i);
+            let neighbors: Vec<usize> = self
+                .agents
+                .iter()
+                .enumerate()
+                .filter(|(j, b)| *j != i && b.alive && crate::policy::adjacent(i_pos, b.position))
+                .map(|(j, _)| j)
+                .collect();
 
             for meme in &inv {
-                // For each adjacent neighbor, roll transmission.
-                let neighbors: Vec<(usize, AgentId)> = self
-                    .agents
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, b)| {
-                        *j != i && b.alive && crate::policy::adjacent(i_pos, b.position)
-                    })
-                    .map(|(j, b)| (j, b.id))
-                    .collect();
-
-                for (j, _nid) in neighbors {
-                    // Same-kind dup is rejected later by try_acquire (Skipped);
-                    // we keep a fast path here to avoid wasting an RNG roll.
-                    if self.agents[j].inventory.iter().any(|m| m.kind == meme.kind) {
+                for &j in &neighbors {
+                    let blocked = self.agents[j].inventory.iter().any(|m| {
+                        m.kind == meme.kind && (superinfection <= 0.0 || m.same_strain(meme))
+                    });
+                    if blocked {
                         continue;
                     }
-                    let mut p =
-                        base_rate * meme.transmissibility * self.agents[j].social_copying_bias;
-                    if prestige {
-                        p = (p + prestige_boost).clamp(0.0, 1.0);
-                    }
+                    let p = self.adoption_probability(i, j, meme, stances);
                     if !self.rng.gen_bool(p) {
                         continue;
                     }
 
-                    let mut child = meme.clone();
-                    child.id = MemeId(self.next_meme_id);
-                    self.next_meme_id += 1;
-                    child.lineage_id = self.lineage.add(
-                        smallvec![meme.lineage_id],
-                        self.tick,
-                        LineageOrigin::Inheritance,
-                    );
-
-                    // Roll mutation per the meme's per-instance rate.
-                    if self.rng.gen_bool(child.mutation_rate) {
-                        let parent_meme_id = child.id;
-                        let outcome = crate::mutation::mutate_in_place(
-                            &mut child,
-                            &mut self.rng,
-                            &self.config.mutation,
-                        );
-                        if outcome.mutated {
-                            let new_id = MemeId(self.next_meme_id);
-                            self.next_meme_id += 1;
-                            let new_lin = self.lineage.add(
-                                smallvec![child.lineage_id],
-                                self.tick,
-                                LineageOrigin::Mutation,
-                            );
-                            self.pending_events.push(Event::Mutation {
-                                tick: self.tick,
-                                parent_meme: parent_meme_id,
-                                child_meme: new_id,
-                                field: outcome
-                                    .field
-                                    .unwrap_or(crate::metrics::MutatedField::Strength),
-                            });
-                            child.id = new_id;
-                            child.lineage_id = new_lin;
-                            mutations += 1;
-                        }
-                    }
-
-                    // Acquire via shared helper — handles conflict resolution
-                    // (reject / replace / recombine) and inventory cap eviction.
-                    let to_id = self.agents[j].id;
-                    let new_meme_id = child.id;
-                    let outcome = self.try_acquire(j, child);
-                    match outcome {
-                        AcquireOutcome::Accepted | AcquireOutcome::Replaced => {
-                            self.pending_events.push(Event::Transmission {
-                                tick: self.tick,
-                                from: i_id,
-                                to: to_id,
-                                meme: new_meme_id,
-                            });
-                            transmissions += 1;
-                        }
-                        AcquireOutcome::Recombined {
-                            parents,
-                            child_meme_id,
-                        } => {
-                            self.pending_events.push(Event::Recombination {
-                                tick: self.tick,
-                                parents,
-                                child_meme: child_meme_id,
-                            });
-                            // A recombination still counts as a contact event
-                            // — credit it to the transmission counter so the
-                            // metric reflects "cross-agent meme moves."
-                            transmissions += 1;
-                        }
-                        AcquireOutcome::Rejected | AcquireOutcome::Skipped => {}
+                    let to = self.agents[j].id;
+                    if let Some(id) = self.acquire_copy(j, meme, Channel::Transmission) {
+                        self.pending_events.push(Event::Transmission {
+                            tick: self.tick,
+                            from: i_id,
+                            to,
+                            meme: id,
+                            channel: Channel::Transmission,
+                        });
+                        transmissions += 1;
                     }
                 }
             }
         }
-        (transmissions, mutations)
+        transmissions
     }
 
     fn reproduction_phase(&mut self, perceptions: &[Perception]) -> u32 {
@@ -700,48 +747,38 @@ impl Simulation {
         let w = self.grid.width as i32;
         let h = self.grid.height as i32;
 
-        // Iterate in stable AgentId order. To avoid reproducing the same pair twice
-        // (i with j, then j with i), only act when i < j.
-        // why: indexing into perceptions[i] and &mut self.agents[j] simultaneously.
-        #[allow(clippy::needless_range_loop)]
-        for i in 0..self.agents.len() {
-            if !self.agents[i].alive
-                || self.agents[i].energy < threshold
-                || self.agents[i].age < min_age
-            {
+        let mut bred = vec![false; self.agents.len()];
+        let fertile = |a: &Agent| a.alive && a.energy >= threshold && a.age >= min_age;
+        for i in self.shuffled_indices() {
+            if bred[i] || !fertile(&self.agents[i]) {
                 continue;
             }
-            // Find a partner.
             let partner_idx = perceptions[i]
                 .neighbors
                 .iter()
-                .filter(|n| {
-                    n.energy >= threshold
-                        && crate::policy::adjacent(self.agents[i].position, n.position)
-                })
-                .map(|n| n.id)
-                .find_map(|nid| {
-                    self.id_to_index(nid)
-                        .filter(|&j| j > i && self.agents[j].alive)
+                .filter(|n| crate::policy::adjacent(self.agents[i].position, n.position))
+                .find_map(|n| {
+                    self.id_to_index(n.id)
+                        .filter(|&j| !bred[j] && fertile(&self.agents[j]))
                 });
             let Some(j) = partner_idx else { continue };
+            bred[i] = true;
+            bred[j] = true;
             // Both parents pay energy cost.
             self.agents[i].energy = (self.agents[i].energy - cost).max(0.0);
             self.agents[j].energy = (self.agents[j].energy - cost).max(0.0);
 
-            // Offspring position: parent i's position bumped one cell N/S/E/W,
-            // first free direction in deterministic order.
             let p = self.agents[i].position;
-            let mut placed = None;
-            for (dx, dy) in [(0, -1), (0, 1), (1, 0), (-1, 0)] {
-                let nx = p.x + dx;
-                let ny = p.y + dy;
-                if nx >= 0 && ny >= 0 && nx < w && ny < h {
-                    placed = Some(Position { x: nx, y: ny });
-                    break;
-                }
-            }
-            let child_pos = placed.unwrap_or(p);
+            let cells: SmallVec<[Position; 4]> = [(0, -1), (0, 1), (1, 0), (-1, 0)]
+                .into_iter()
+                .map(|(dx, dy)| Position::new(p.x + dx, p.y + dy))
+                .filter(|c| c.x >= 0 && c.y >= 0 && c.x < w && c.y < h)
+                .collect();
+            let child_pos = if cells.is_empty() {
+                p
+            } else {
+                cells[self.rng.gen_range_usize(0, cells.len())]
+            };
 
             let child_id = AgentId(self.next_agent_id);
             self.next_agent_id += 1;
@@ -773,7 +810,7 @@ impl Simulation {
                 }
             }
             child.traits = inherited_traits;
-            child.memory = AgentMemory::default();
+            child.parents = Some([self.agents[i].id, self.agents[j].id]);
             child.social_copying_bias =
                 (self.agents[i].social_copying_bias + self.agents[j].social_copying_bias) * 0.5;
 
@@ -784,49 +821,24 @@ impl Simulation {
             let parent_id = self.agents[i].id;
             self.agents.push(child);
 
-            // Inherit memes via shared helper.
-            let mut inherited_memes: Vec<MemeId> = Vec::new();
             for parent_idx in [i, j] {
                 let parent_inv = self.agents[parent_idx].inventory.clone();
                 for m in parent_inv {
                     if self.rng.gen_bool(inherit_prob) {
-                        let mut cm = m.clone();
-                        cm.id = MemeId(self.next_meme_id);
-                        self.next_meme_id += 1;
-                        cm.lineage_id = self.lineage.add(
-                            smallvec![m.lineage_id],
-                            self.tick,
-                            LineageOrigin::Inheritance,
-                        );
-                        let acquired_id = cm.id;
-                        let outcome = self.try_acquire(child_idx, cm);
-                        if matches!(outcome, AcquireOutcome::Accepted | AcquireOutcome::Replaced) {
-                            inherited_memes.push(acquired_id);
-                        }
-                        if let AcquireOutcome::Recombined {
-                            parents,
-                            child_meme_id,
-                        } = outcome
-                        {
-                            self.pending_events.push(Event::Recombination {
-                                tick: self.tick,
-                                parents,
-                                child_meme: child_meme_id,
-                            });
-                            inherited_memes.push(child_meme_id);
-                        }
+                        self.acquire_copy(child_idx, &m, Channel::Inheritance);
                     }
                 }
             }
-            // Optional recombination if both parents have at least one meme
-            // and the offspring still has room.
             if !self.agents[i].inventory.is_empty()
                 && !self.agents[j].inventory.is_empty()
                 && self.agents[child_idx].inventory.len() < inventory_cap
                 && self.rng.gen_bool(0.2)
             {
-                let a = self.agents[i].inventory[0].clone();
-                let b = self.agents[j].inventory[0].clone();
+                let ai = self.rng.gen_range_usize(0, self.agents[i].inventory.len());
+                let bi = self.rng.gen_range_usize(0, self.agents[j].inventory.len());
+                let a = self.agents[i].inventory[ai].clone();
+                let mut b = self.agents[j].inventory[bi].clone();
+                b.acquired_via = Channel::Inheritance;
                 let new_id = MemeId(self.next_meme_id);
                 self.next_meme_id += 1;
                 let recombined = crate::mutation::recombine(
@@ -837,34 +849,24 @@ impl Simulation {
                     &mut self.lineage,
                     self.tick,
                 );
-                let rid = recombined.id;
-                // Route through try_acquire: recombinants now carry a behavioral
-                // kind (coop/aggressive), so a hybrid can conflict with a meme the
-                // child already inherited. A direct push would break the
-                // no-two-conflicting-memes invariant.
-                match self.try_acquire(child_idx, recombined) {
-                    AcquireOutcome::Accepted | AcquireOutcome::Replaced => {
-                        inherited_memes.push(rid);
-                        self.pending_events.push(Event::Recombination {
-                            tick: self.tick,
-                            parents: (a.id, b.id),
-                            child_meme: rid,
-                        });
-                    }
-                    AcquireOutcome::Recombined {
-                        parents,
-                        child_meme_id,
-                    } => {
-                        inherited_memes.push(child_meme_id);
-                        self.pending_events.push(Event::Recombination {
-                            tick: self.tick,
-                            parents,
-                            child_meme: child_meme_id,
-                        });
-                    }
-                    AcquireOutcome::Skipped | AcquireOutcome::Rejected => {}
+                let event = Event::Recombination {
+                    tick: self.tick,
+                    parents: (a.id, b.id),
+                    child_meme: recombined.id,
+                };
+                let at = self.pending_events.len();
+                if !matches!(
+                    self.try_acquire(child_idx, recombined),
+                    AcquireOutcome::Skipped | AcquireOutcome::Rejected
+                ) {
+                    self.pending_events.insert(at, event);
                 }
             }
+            let inherited_memes: Vec<MemeId> = self.agents[child_idx]
+                .inventory
+                .iter()
+                .map(|m| m.id)
+                .collect();
 
             self.pending_events.push(Event::Birth {
                 tick: self.tick,
@@ -936,6 +938,9 @@ impl Simulation {
         let mut population_by_trait = [0u32; 4];
         // Carriers-per-kind: each agent contributes at most 1 to each kind it carries.
         let mut carriers_by_kind = [0u32; 7];
+        let mut horizontal_by_kind = [0u32; 7];
+        let mut transmissibility_sum = [0.0f32; 7];
+        let mut memes_by_kind = [0u32; 7];
         let mut meme_count = 0u32;
         let mut any_meme_carrier = false;
         // Hybrids = memes with a recombinant ancestor. Tracked independently of
@@ -960,9 +965,14 @@ impl Simulation {
             for m in &a.inventory {
                 meme_count += 1;
                 let idx = m.kind.idx();
+                transmissibility_sum[idx] += m.transmissibility;
+                memes_by_kind[idx] += 1;
                 if !seen[idx] {
                     seen[idx] = true;
                     carriers_by_kind[idx] += 1;
+                    if m.acquired_via.is_horizontal() {
+                        horizontal_by_kind[idx] += 1;
+                    }
                 }
                 if self.lineage.has_recombination_ancestor(m.lineage_id) {
                     carries_hybrid = true;
@@ -1001,6 +1011,20 @@ impl Simulation {
             };
         }
 
+        let mut horizontal = [0.0f32; 7];
+        for (i, slot) in horizontal.iter_mut().enumerate() {
+            if carriers_by_kind[i] > 0 {
+                *slot = horizontal_by_kind[i] as f32 / carriers_by_kind[i] as f32;
+            }
+        }
+
+        let mut mean_transmissibility = [0.0f32; 7];
+        for (i, slot) in mean_transmissibility.iter_mut().enumerate() {
+            if memes_by_kind[i] > 0 {
+                *slot = transmissibility_sum[i] / memes_by_kind[i] as f32;
+            }
+        }
+
         let diversity = shannon_diversity(&prevalence);
         let dominance = top1_fraction(&prevalence);
         let mean_energy = if alive == 0 {
@@ -1020,7 +1044,11 @@ impl Simulation {
             food_count: self.grid.food_count(),
             population_by_trait: crate::metrics::PopulationByTrait::from_array(population_by_trait),
             meme_count,
-            meme_prevalence_by_kind: crate::metrics::PrevalenceByKind::from_array(prevalence),
+            meme_prevalence_by_kind: crate::metrics::PerKind::from_array(prevalence),
+            horizontal_fraction_by_kind: crate::metrics::PerKind::from_array(horizontal),
+            mean_transmissibility_by_kind: crate::metrics::PerKind::from_array(
+                mean_transmissibility,
+            ),
             hybrid_prevalence,
             hybrid_cooperative_fraction,
             diversity_shannon: diversity,
@@ -1126,9 +1154,15 @@ impl Simulation {
     // ----- helpers -----
 
     fn id_to_index(&self, target: AgentId) -> Option<usize> {
-        // Stable linear search. Agent indices are not stable across reproductions,
-        // but iteration size is bounded and the call is rare.
-        self.agents.iter().position(|a| a.id == target)
+        self.agents.binary_search_by_key(&target, |a| a.id).ok()
+    }
+
+    fn shuffled_indices(&mut self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.agents.len()).collect();
+        for k in (1..order.len()).rev() {
+            order.swap(k, self.rng.gen_range_usize(0, k + 1));
+        }
+        order
     }
 
     fn is_top_quartile_energy(&self, i: usize) -> bool {
@@ -1199,16 +1233,23 @@ mod tests {
             scarcity: ScarcityConfig {
                 level: "custom".into(),
             },
-            cognition: CognitionConfig { inventory_cap: 4 },
+            cognition: CognitionConfig {
+                inventory_cap: 4,
+                contagion_cost: 0.0,
+            },
             transmission: TransmissionConfig {
                 base_rate: 0.5,
                 social_copying_bias_mean: 0.5,
                 social_copying_bias_std: 0.0,
                 prestige_boost: 0.10,
+
+                superinfection: 0.0,
             },
             mutation: MutationConfig {
                 strength_jitter_max: 0.1,
                 enum_swap_probability: 0.2,
+                transmissibility_jitter_max: 0.0,
+                rate_scale: 1.0,
             },
             conflict: ConflictConfig {
                 recombine_share: 0.20,

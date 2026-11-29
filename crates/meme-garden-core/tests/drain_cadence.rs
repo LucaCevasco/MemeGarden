@@ -1,10 +1,3 @@
-//! TUI and headless modes must produce identical event streams for the same
-//! `(config, seed)`. Since both modes use the same `Simulation` instance and
-//! the TUI doesn't drive the simulator independently, we verify this at the
-//! library level: two `Simulation`s with the same seed and config produce
-//! byte-identical JSONL streams whether we drain events between ticks or
-//! all at once at the end.
-
 use meme_garden_core::*;
 
 fn cfg() -> SimConfig {

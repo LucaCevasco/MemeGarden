@@ -51,13 +51,6 @@ impl AgentTrait {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct AgentMemory {
-    pub last_attacker: Option<AgentId>,
-    pub last_attacked_tick: Option<u64>,
-    pub saw_agent_gain_energy: Option<AgentId>,
-}
-
 pub type TrustMap = SmallVec<[(AgentId, f32); 8]>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,7 +62,9 @@ pub struct Agent {
     pub alive: bool,
     pub social_copying_bias: f32,
     pub traits: SmallVec<[AgentTrait; 4]>,
-    pub memory: AgentMemory,
+    pub last_attacked_tick: Option<u64>,
+    /// Both parents for agents born in the run; `None` for the founding population.
+    pub parents: Option<[AgentId; 2]>,
     pub trust: TrustMap,
     pub inventory: Vec<Meme>,
 }
@@ -84,7 +79,8 @@ impl Agent {
             alive: true,
             social_copying_bias: 0.5,
             traits: SmallVec::new(),
-            memory: AgentMemory::default(),
+            last_attacked_tick: None,
+            parents: None,
             trust: TrustMap::new(),
             inventory: Vec::new(),
         }
@@ -96,6 +92,19 @@ impl Agent {
 
     pub fn has_trait(&self, t: AgentTrait) -> bool {
         self.traits.contains(&t)
+    }
+
+    /// Parent, child, or sibling (shares a parent).
+    pub fn is_kin(&self, other: &Agent) -> bool {
+        let parents_of = |a: &Agent| a.parents.unwrap_or_default();
+        match (self.parents, other.parents) {
+            (Some(mine), _) if mine.contains(&other.id) => true,
+            (_, Some(theirs)) if theirs.contains(&self.id) => true,
+            (Some(_), Some(_)) => parents_of(self)
+                .iter()
+                .any(|p| parents_of(other).contains(p)),
+            _ => false,
+        }
     }
 
     pub fn trust_of(&self, other: AgentId) -> f32 {

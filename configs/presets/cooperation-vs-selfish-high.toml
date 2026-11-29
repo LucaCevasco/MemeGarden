@@ -23,6 +23,7 @@ level = "high"
 
 [cognition]
 inventory_cap = 8
+contagion_cost = 0.05
 
 [transmission]
 base_rate = 0.45
@@ -33,6 +34,7 @@ prestige_boost = 0.10
 [mutation]
 strength_jitter_max = 0.10
 enum_swap_probability = 0.20
+transmissibility_jitter_max = 0.05
 
 [conflict]
 recombine_share = 0.20

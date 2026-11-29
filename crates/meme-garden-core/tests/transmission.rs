@@ -27,18 +27,27 @@ fn single_starter_cfg(starter: &str) -> SimConfig {
         scarcity: ScarcityConfig {
             level: "custom".into(),
         },
-        cognition: CognitionConfig { inventory_cap: 4 },
+        cognition: CognitionConfig {
+            inventory_cap: 4,
+            contagion_cost: 0.0,
+        },
         transmission: TransmissionConfig {
             base_rate: 0.8,
             social_copying_bias_mean: 0.8,
             social_copying_bias_std: 0.0,
             prestige_boost: 0.0,
+
+            superinfection: 0.0,
         },
         mutation: MutationConfig {
             strength_jitter_max: 0.0,
             enum_swap_probability: 0.0,
+            transmissibility_jitter_max: 0.0,
+            rate_scale: 1.0,
         },
-        conflict: ConflictConfig { recombine_share: 0.20 },
+        conflict: ConflictConfig {
+            recombine_share: 0.20,
+        },
         reproduction: ReproductionConfig {
             energy_threshold: 50.0,
             offspring_energy_cost: 20.0,

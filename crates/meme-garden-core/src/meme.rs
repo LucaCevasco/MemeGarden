@@ -152,6 +152,23 @@ impl Effect {
     ];
 }
 
+/// How a meme instance entered its carrier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Channel {
+    #[default]
+    Seed,
+    Transmission,
+    Imitation,
+    Inheritance,
+}
+
+impl Channel {
+    pub fn is_horizontal(self) -> bool {
+        matches!(self, Channel::Transmission | Channel::Imitation)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Meme {
     pub id: MemeId,
@@ -164,4 +181,17 @@ pub struct Meme {
     pub transmissibility: f32,
     pub mutation_rate: f32,
     pub cognitive_cost: f32,
+    #[serde(default)]
+    pub acquired_via: Channel,
+}
+
+impl Meme {
+    pub fn same_strain(&self, other: &Meme) -> bool {
+        self.kind == other.kind
+            && self.trigger == other.trigger
+            && self.target == other.target
+            && self.effect == other.effect
+            && self.strength == other.strength
+            && self.transmissibility == other.transmissibility
+    }
 }

@@ -29,13 +29,15 @@ impl Direction {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub enum Action {
     Move(Direction),
     Eat,
     Share(AgentId),
     Attack(AgentId),
     Imitate(AgentId),
+    /// Adjust own trust toward a neighbor by the given delta.
+    Signal(AgentId, f32),
     #[default]
     Idle,
 }

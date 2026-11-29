@@ -35,17 +35,53 @@ We deliberately avoided giving agents natural language or LLM-generated thoughts
 
 > **Can a cooperative meme survive against a selfish meme under different levels of scarcity, mutation, and social copying?**
 
-The MVP answers it end-to-end. Three shipped presets — `cooperation-vs-selfish-low`, `-mid`, `-high` — run the same experiment under increasingly tight food supply (food at 100% / 50% / 20%).
+Three presets, `cooperation-vs-selfish-low`, `-mid`, and `-high`, run the same experiment with food at 100%, 50%, and 20%. A single seed is drift at these population sizes, so every number below is a win-rate over 200 seeds (1 to 200, horizon 1000) from `meme-garden sweep`. A win means that side's prevalence leads among the survivors at the horizon. Ties and collapses are counted separately and left out of the share.
 
-Populations here are small (tens of agents) and meme prevalence drifts, so any single seed is noise. The milestone is therefore recorded as a **win-rate across a 16-seed sweep** (seeds 1–16, horizon 1000) — not one cherry-picked run. A "win" means that side's prevalence leads among the survivors at horizon:
+Each column removes one or more causal paths:
 
-| Scarcity | Cooperative wins | Aggressive wins | Total collapse | Mean population |
+- `none` is the full model.
+- `placebo` keeps memes spreading but strips their behavior (strength 0).
+- `equal-cost` gives both starters the same cognitive cost. The shipped starters differ: cooperative 0.02, aggressive 0.03 energy per tick.
+- `null` is `placebo+equal-cost`. The label alone must not predict the winner, so it should sit near 0.50.
+- `vertical` turns off transmission and imitation, so memes move only from parent to child. The last two columns combine it with `equal-cost` and with `null`.
+
+Cooperative share of decided seeds, with the 95% Wilson interval:
+
+| Scarcity | none | placebo | equal-cost | null | vertical + equal-cost | vertical + null |
+|---|---|---|---|---|---|---|
+| low | 0.58 [0.51, 0.65] | 0.60 [0.53, 0.67] | **0.58** [0.51, 0.65] | 0.49 [0.42, 0.56] | **0.59** [0.52, 0.65] | 0.49 [0.42, 0.56] |
+| mid | 0.60 [0.53, 0.67] | 0.57 [0.50, 0.64] | 0.50 [0.43, 0.57] | 0.47 [0.41, 0.54] | 0.56 [0.49, 0.63] | 0.59 [0.52, 0.66] |
+| high | 0.65 [0.50, 0.78] | 0.60 [0.45, 0.72] | 0.53 [0.37, 0.68] | 0.37 [0.25, 0.51] | 0.61 [0.44, 0.76] | 0.44 [0.27, 0.63] |
+
+The full tables, with ties, collapses, prevalence gaps, and acquisition channels, are in [`docs/results/sweep-matrix.md`](docs/results/sweep-matrix.md). `scripts/sweep-matrix.sh` regenerates them.
+
+What the controls say:
+
+- **Cooperative behavior may help a little, and only when food is plentiful.** In `low`, equal costs give cooperation 0.58 against 0.49 for the null model, about 9 points, but the intervals overlap and the mean prevalence lead is small (+0.09). Treat it as a weak signal, not a result. In `mid`, behavior adds nothing measurable (0.50 against 0.47).
+- **Most of the cooperative edge in the presets is price.** Memes that do nothing still favor cooperation (0.60 in `low`, 0.57 in `mid`) because the cooperative starter is cheaper. Equalizing costs removes 7 to 10 points in `low` and `mid`.
+- **Horizontal copying neither creates nor erases the behavioral edge.** With costs equal, `low` gives 0.58 with every channel open and 0.59 with inheritance only, both about 9 points over their null.
+- **Under high scarcity, the question stops being about memes.** 123 to 160 of 200 populations die out under every ablation, and the survivors are one or two agents, so those shares are noise.
+
+An earlier version of this README reported 11/16, 8/16, and 1/16 from 16 seeds. Those counts were drift, counted ties as aggressive wins, came from a model where a meme's target was never read, and carried a hidden bias. Conflict resolution weighted replacement by `strength`, which favored the cooperative starter (0.7) over the aggressive one (0.6) whatever the memes did. Reject and replace now split evenly. [`docs/trail/memetic-novelty.tsv`](docs/trail/memetic-novelty.tsv) records how each claim was retested.
+
+## Do memes evolve to exploit their hosts?
+
+The design doc calls one category the most interesting: a meme that hurts its host but spreads well. The `parasitic-memes` preset makes that category reachable. Transmissibility mutates, `cognition.contagion_cost` charges the host for it, and `transmission.superinfection` lets a different strain of a carried kind displace the resident one, so a more contagious strain gets more chances to take over. `scripts/parasite-sweep.sh 100` sweeps the contagion cost over 100 seeds at horizon 4000:
+
+| Contagion cost | Channels | Transmissibility, coop / aggr (starts at 0.45) | Mean alive | Seeds where both memes died out |
 |---|---|---|---|---|
-| low (food abundant) | **11 / 16** | 5 / 16 | 0 / 16 | ~77 |
-| mid (food halved)   | 8 / 16 | 8 / 16 | 0 / 16 | ~23 |
-| high (food at 20%)  | 1 / 16 | 0 / 16 | **15 / 16** | ~0 |
+| 0.00 | all | 0.56 / 0.56 | 83 | 0 |
+| 0.00 | vertical only | 0.45 / 0.45 | 119 | 19 |
+| 0.05 | all | 0.52 / 0.51 | 59 | 0 |
+| 0.05 | vertical only | 0.45 / 0.46 | 120 | 57 |
+| 0.20 | all | 0.47 / 0.48 | 19 (4 collapsed) | 2 |
+| 0.20 | vertical only | 0.45 / none left | 120 | 98 |
 
-The answer: **cooperation is broadly viable, but only while food is plentiful.** Once predation carries real risk (an attacked agent fights back) and sharing is positive-sum (energy is worth more to a starving neighbour than to a full one), the cooperative meme usually wins under abundant food. At moderate scarcity predation catches up and the outcome is contested — a coin-flip across seeds. Under extreme scarcity the outcome stops being about memes at all — the whole population starves before either side settles anything.
+- **Horizontal channels select for contagiousness when it is free.** With no contagion cost, transmissibility climbs from 0.45 to 0.56. The vertical-only row is the drift control: same mutation, but transmissibility no longer matters, and the mean stays at 0.45. With a cost of 0.20, transmissibility stays near 0.47, so the cost holds contagiousness in check.
+- **Contagion keeps alive the memes that host selection would delete.** With inheritance only, costly memes die out (98 of 100 seeds at cost 0.20) and the population recovers to about 120. With horizontal channels the same memes persist, the population falls to 19, and 4 of 100 runs collapse. Much of that drop is the direct energy drain of carrying the memes. What contagion adds is persistence: memes that host selection removes survive because they keep spreading. That is consistent with a selfish replicator, though this run does not show exploitation evolving under cost.
+- **The effect is weak and needs help.** Transmissibility rises about 0.1 over 4000 ticks, the means carry no intervals, and the preset sets `mutation.rate_scale = 6` so enough copies mutate. The "died out" column counts ties where neither side has carriers. That reading is inferred from the zero prevalence gap and the empty aggressive column.
+
+Full tables are in [`docs/results/parasite-sweep.md`](docs/results/parasite-sweep.md).
 
 The full per-tick event stream for any run is in `runs/<id>/events.jsonl` for anyone who wants to ask the data different questions.
 
@@ -56,13 +92,15 @@ The full per-tick event stream for any run is in `runs/<id>/events.jsonl` for an
 The simulator runs the full life-cycle described above and writes everything to disk:
 
 - A grid world where agents move, eat, share, attack, imitate, transmit, reproduce, and die. Death has three causes: starvation, aging, combat.
-- Bounded **symbolic memes** with a trigger, a target, an effect, a strength, and a few probabilities. Six starters ship in the box: share with allies, avoid strangers, copy high-energy agents, attack low-energy outsiders, punish non-sharers, prefer agents with the same meme.
-- **Mutation and recombination** with full lineage tracking — every meme alive at any tick traces back through its ancestors to a founding starter.
+- Bounded **symbolic memes** with a trigger, a target, an effect, a strength, and a few probabilities. Every field changes behavior: the trigger decides when a meme acts, the target decides on whom, and the effect decides what it does. Six starters ship in the box: share with allies, avoid strangers, copy high-energy agents, attack low-energy outsiders, punish non-sharers, prefer agents with the same meme.
+- **Genes and memes kept apart.** Traits (Generous, Aggressive, and so on) are inherited only from parents. Memes travel by transmission, imitation, or inheritance, and every meme records which channel brought it.
+- **Mutation and recombination** with full lineage tracking. Every copy can mutate, transmissibility included, and every meme alive at any tick traces back through its ancestors to a founding starter.
+- **A `sweep` command** that runs seed ensembles under ablations and prints win-rates with 95% intervals.
 - **A live terminal UI** (the GIF up top) with the world on the left and a chart of meme prevalence over time on the right.
 - **A headless mode** that produces byte-identical output to the TUI for the same seed.
 - **A self-describing run artifact**: every run writes its resolved config, a JSON-Lines event stream, and a flat CSV summary, all under `runs/<timestamp>-<name>/`.
 
-The whole thing has **49 tests**, runs **1000 ticks in under a second** in release mode, and is **bit-identical** across reruns with the same seed. The constitution that keeps it that way lives at [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
+The whole thing has **70 tests**, runs **1000 ticks in under a second** in release mode, and is **bit-identical** across reruns with the same seed. The constitution that keeps it that way lives at [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
 
 ---
 
@@ -82,6 +120,14 @@ cargo run -p meme-garden-cli -- list-presets
 
 # Talk to a finished run:
 cargo run -p meme-garden-cli -- analyze runs/<some-run>/
+
+# Ask the question properly: 100 seeds, every ablation, 95% intervals:
+cargo run --release -p meme-garden-cli -- sweep \
+  --preset cooperation-vs-selfish-low --seeds 100
+
+# Override any config key for a sweep:
+cargo run --release -p meme-garden-cli -- sweep \
+  --preset parasitic-memes --set cognition.contagion_cost=0.2
 ```
 
 Inside the TUI: `space` to pause, `s` to single-step, `+` / `-` to speed up or down, `q` to quit. The right pane shows live prevalence per meme kind; the left pane shows agents (`C` = cooperative carrier, `S` = aggressive carrier, `X` = both, `a` = no relevant meme) and food (`.`).
@@ -201,6 +247,7 @@ This is why the three milestone presets are byte-identical except for this one l
 | Param | Meaning |
 |---|---|
 | `inventory_cap` | Max memes per agent. On overflow the **oldest** meme is dropped FIFO and a `MemeForgotten` event fires. |
+| `contagion_cost` | Energy each carried meme drains per tick per unit of `transmissibility`, on top of its `cognitive_cost`. Makes contagiousness costly to the host. Default `0`. |
 
 ### `[transmission]` — how memes spread
 
@@ -210,8 +257,9 @@ This is why the three milestone presets are byte-identical except for this one l
 | `social_copying_bias_mean` | Mean of the per-agent "how willing am I to adopt new ideas" trait, sampled at birth. |
 | `social_copying_bias_std` | Spread of that per-agent draw. |
 | `prestige_boost` | Additive bonus when the transmitter is in the top-quartile of energy. |
+| `superinfection` | Chance that a different strain of a kind the recipient already carries displaces the resident meme. At `0` a carrier is immune to every strain of its kinds. Default `0`. |
 
-The roll for "does meme M move from A to B this tick" is `base_rate × meme.transmissibility × B.social_copying_bias`, plus `prestige_boost` if A is high-energy, clamped to `[0, 1]`.
+The roll for "does B adopt meme M from A this tick" is `base_rate × meme.transmissibility × B.social_copying_bias`, plus `prestige_boost` if A is high-energy. A's `TransmitMeme` stance multiplies it by `1 + strength` when A's target selector picks B, and B's `RefuseInteraction` stance multiplies it by `1 − strength` when B's selector picks A. The result is clamped to `[0, 1]`. The same roll gates imitation, so `base_rate = 0` closes every horizontal channel.
 
 ### `[mutation]` — how memes change
 
@@ -219,8 +267,10 @@ The roll for "does meme M move from A to B this tick" is `base_rate × meme.tran
 |---|---|
 | `strength_jitter_max` | Max ± delta on `strength` on a mutation event. Clamped to `[0, 1]`. |
 | `enum_swap_probability` | Probability a mutation event swaps one of `trigger`, `target`, or `effect` to a different variant. |
+| `transmissibility_jitter_max` | Max ± delta on `transmissibility` when a mutation picks that field. Default `0`. |
+| `rate_scale` | Multiplies every meme's per-copy `mutation_rate`. Default `1`. |
 
-The per-meme `mutation_rate` gates *whether* mutation fires on a transmission; these knobs control *how big* the change is. Mutation preserves the meme's `kind`.
+Every copy of a meme (transmission, imitation, or inheritance) rolls `mutation_rate × rate_scale`. A mutation picks one of five fields: `trigger`, `target`, `effect`, `strength`, or `transmissibility`. An `effect` swap re-derives the meme's `kind` from its new behavior, so a cooperative meme that mutates to `Attack` becomes aggressive.
 
 ### `[conflict]` — what happens when opposite memes meet
 
@@ -228,7 +278,7 @@ Some memes can't sensibly coexist in the same agent — `Cooperative` and `Aggre
 
 | Param | Meaning |
 |---|---|
-| `recombine_share` | Fraction of contested acquires that fuse the two memes via recombination. The remaining share splits between reject and replace, weighted by relative `strength` — stronger new memes win replace rolls more often. |
+| `recombine_share` | Fraction of contested acquires that fuse the two memes via recombination. The remaining share splits evenly between reject and replace. |
 
 Default is `0.20`. Set to `0` to disable fusing entirely (everything becomes reject-or-replace). Set high to bias toward hybridization.
 
@@ -241,7 +291,7 @@ Default is `0.20`. Set to `0` to disable fusing entirely (everything becomes rej
 | `inherit_meme_prob` | Per-parent-meme probability of inheritance. |
 | `min_age` | Minimum age to reproduce. |
 
-Recombination of two parental memes fires with a fixed 20% chance when both parents have non-empty inventories.
+Both partners must meet the energy and age thresholds, and the child lands on a random cell next to the first parent. Recombination of one random meme from each parent fires with a fixed 20% chance when both parents carry memes.
 
 ### `[attack]` — combat
 
@@ -258,7 +308,7 @@ Attacks also drop the victim's trust in the attacker, mark the victim as recentl
 | Param | Meaning |
 |---|---|
 | `share_threshold` | Donor only shares if its own energy is above this. |
-| `share_amount` | Energy the donor spends per share. The donor's trust in the recipient bumps `+0.10`. |
+| `share_amount` | Energy the donor spends per share. The recipient's trust in the donor bumps `+0.10`. |
 | `recipient_multiplier` | The recipient gains `share_amount × recipient_multiplier`. Above `1.0`, sharing is **positive-sum** — energy is worth more to a starving agent — so cooperative clusters can out-reproduce instead of merely bleeding. Defaults to `1.0` (zero-sum) for legacy configs. |
 
 ### `[[memes.seed]]` — initial meme pool
@@ -289,7 +339,8 @@ Each agent receives **at most one** starter at tick 0 — the pool is treated as
 
 - **Make cooperation fail.** Set `sharing.recipient_multiplier = 1.0` (sharing back to zero-sum, so cooperators only bleed) and lower `attack.retaliation_chance` toward `0` (predation becomes a free lunch). Raising `agents.metabolism` and lowering `food.regrowth_rate` on top of that starves donors faster than they can recover.
 - **Maximize mutation drift.** Raise `mutation.strength_jitter_max` and `mutation.enum_swap_probability` toward 1.0.
-- **Pure deterministic baseline (no mutation, no trait drift).** Set `mutation.strength_jitter_max = 0`, `mutation.enum_swap_probability = 0`, `agents.trait_mutation_rate = 0`. Memes still spread but never change.
+- **Pure deterministic baseline (no mutation, no trait drift).** Set `mutation.rate_scale = 0` and `agents.trait_mutation_rate = 0`. Memes still spread but never change.
+- **Check a claim against controls.** Run `sweep` with the default ablations. If `placebo+equal-cost` lands outside an interval around 0.50, something other than meme behavior picks the winner.
 - **Fast-forward a sweep.** Set `metrics_emit_every = 10`, `cluster_snapshot_every = 0`, raise `--ticks`. Same simulation, ~10× smaller `events.jsonl`.
 - **Bias conflict toward hybridization.** Raise `conflict.recombine_share` toward 1.0 — every contested acquire fuses the two memes into a recombined child instead of one displacing the other.
 - **Force a single-meme world.** Drop one `[[memes.seed]]` entry and bump the remaining one to `0.9+`. Useful for "does this meme spread on its own merits" tests.
@@ -312,21 +363,22 @@ crates/
     src/
       lib.rs                public surface + CORE_VERSION
       rng.rs                SimRng — the ONLY randomness source (Pcg64Mcg)
-      config.rs             SimConfig + sub-configs + validate + legacy adapter
+      config.rs             SimConfig + sub-configs + validate + with_override + legacy adapter
+      experiment.rs         Ablation, run_seed, Ensemble, Wilson intervals
       world.rs              Simulation + 8-phase tick loop + Grid
-      agent.rs              Agent, AgentId, AgentTrait, AgentMemory, TrustMap
-      meme.rs               Meme + Trigger/TargetSelector/Effect/MemeKind enums
-      action.rs             Action enum (Move/Eat/Share/Attack/Imitate/Transmit/Reproduce/Idle)
-      policy.rs             per-tick compute_action + Perception + NeighborInfo
+      agent.rs              Agent, AgentId, AgentTrait, TrustMap, kinship
+      meme.rs               Meme + Trigger/TargetSelector/Effect/MemeKind/Channel enums
+      action.rs             Action enum (Move/Eat/Share/Attack/Imitate/Signal/Idle)
+      policy.rs             per-tick compute_action + Perception + NeighborInfo + Stance
       mutation.rs           mutate_in_place + recombine
       lineage.rs            LineageGraph (append-only, traces to starter)
       starters.rs           six starter meme constructors + STARTERS table
       metrics.rs            Metrics + Event enum + shannon/top1 helpers
       ai.rs                 MemeNamer / ExperimentDesigner / RunAnalyst + NoopProvider
-    tests/                  10 integration test files
+    tests/                  11 integration test files
   meme-garden-cli/          binary: TUI + headless runner
     src/
-      main.rs               clap subcommands (run | headless | list-presets | export | analyze | experiment)
+      main.rs               clap subcommands (run | headless | sweep | list-presets | export | analyze | experiment)
       runner.rs             shared tick loop + default_run_id timestamp generator
       export.rs             RunWriter (JSONL + CSV + config.toml) + export helpers
       app.rs                TUI state (history ring + tps + pause)
@@ -334,7 +386,10 @@ crates/
     tests/                  3 CLI integration test files (headless, sweep, export_roundtrip)
 configs/
   default.toml              baseline parameters
-  presets/                  shipped milestone presets (low/mid/high scarcity)
+  presets/                  milestone presets (low/mid/high scarcity) + parasitic-memes
+scripts/
+  sweep-matrix.sh           every milestone preset under the ablation matrix
+  parasite-sweep.sh         contagion cost vs. evolved transmissibility
 docs/
   design.md                 long-term vision (north star, not spec)
   meme-grammar.md           the symbolic grammar in detail
@@ -348,23 +403,23 @@ specs/001-meme-garden-mvp/  executable spec: spec.md, plan.md, tasks.md, contrac
 
 Implemented in `crates/meme-garden-core/src/world.rs::Simulation::step`. Phase order is the determinism contract; reordering changes outputs and breaks the regression test.
 
-1. **`perception_phase` (`world.rs`)** — for every agent, build a `Perception` struct (`policy.rs`): adjacent food cells, 4-cell-radius neighbors with classifications (trust, kin, shares-meme, high/low-energy), the `hungry` flag (`energy < 0.5 × starting_energy`), the `attacked_recently` flag (last attack within 10 ticks). Read-only.
+1. **`perception_phase` (`world.rs`)**: for every agent, build a `Perception` (`policy.rs`). It holds adjacent food cells, neighbors within Chebyshev radius 4, the `hungry` flag (`energy < 0.5 × starting_energy`), and the `attacked_recently` flag (last attack within 10 ticks). `Simulation::neighbor_info` classifies each neighbor: `ally` (trusted, or carrying a meme kind the viewer also carries, absent distrust), `is_kin` (parent, child, or sibling), and high or low energy. Read-only.
 
-2. **`policy_phase` (`world.rs`)** — for each living agent in `AgentId` order, call `policy::compute_action`. The algorithm: start from a 6-slot baseline weight array (Move, Eat, Share, Attack, Imitate, Idle — transmission and reproduction are ambient, handled by their own phases, so they aren't sampled here); multiply by trait modifiers (`Generous` × 1.4 on Share, `Cautious` × 0.6 on Attack, etc.); bias by hunger and adjacent food; **for each meme whose `trigger` matches the perception, multiply the weight of `effect_to_category(meme.effect)` by `(1 + meme.strength)`**; zero out categories with no valid target (e.g. no adjacent hungry ally → Share weight 0). Sample via `SimRng`, then turn the category into a concrete `Action` by picking a target (e.g. `pick_share_target`, `pick_attack_target`).
+2. **`policy_phase` (`world.rs`)**: call `policy::compute_action` for each living agent. The sampler holds weighted proposals. The trait and baseline layer proposes Move, Eat, Imitate, and Idle for everyone, Share only for `Generous` agents, and Attack only for `Aggressive` ones. Each **active** meme adds a proposal with weight `strength`. A meme is active when its strength is positive, its trigger matches, and its target selector finds an eligible neighbor. The sampled proposal decides the action and, for a meme, restricts the target to neighbors its selector picks. `MoveToward` and `MoveAway` step toward or away from the target, and `IncreaseTrust` and `DecreaseTrust` emit `Action::Signal`. `TransmitMeme` and `RefuseInteraction` produce no action. They set the agent's transmission `Stance` for the tick.
 
-3. **`action_phase` (`world.rs`)** — apply each chosen `Action` in `AgentId` order. Decrements `energy` by `metabolism + Σ cognitive_cost`; emits `Event::Death { cause: Starvation }` on `energy ≤ 0`. `Share`, `Attack`, and `Imitate` mutate the relevant agents and the trust map. `Share` gives the recipient `share_amount × recipient_multiplier` while the donor pays `share_amount`. `Attack` steals `energy_steal`; if the victim survives, it strikes back with probability `retaliation_chance` for `energy_steal` damage to the attacker. `Imitate` inherits the target's first novel meme into the imitator's inventory (subject to `inventory_cap`; oldest gets evicted FIFO, emitting `MemeForgotten`).
+3. **`action_phase` (`world.rs`)**: apply each `Action` in a per-tick shuffled order. Decrements `energy` by `metabolism + Σ (cognitive_cost + contagion_cost × transmissibility)` and emits `Event::Death { cause: Starvation }` on `energy ≤ 0`. `Share` gives the recipient `share_amount × recipient_multiplier` while the donor pays `share_amount`. `Attack` steals `energy_steal`, and a surviving victim strikes back with probability `retaliation_chance`. `Signal` adjusts the actor's trust. `Imitate` rolls the adoption probability and, on success, copies the target's first meme of a kind the imitator lacks (`Channel::Imitation`).
 
-4. **`transmission_phase` (`world.rs`)** — ambient, not driven by the sampled action; runs over all (agent, meme) pairs for every adjacent neighbor. Roll `p = base_rate × meme.transmissibility × recipient.social_copying_bias (+ prestige_boost if sender is top-quartile energy)` via `SimRng::gen_bool`. On success, allocate new `MemeId` + lineage node (`LineageOrigin::Inheritance`), then roll `meme.mutation_rate`; if it hits, call `mutation::mutate_in_place` and (on a real mutation) allocate a second lineage node (`LineageOrigin::Mutation`). A mutation that swaps the `effect` field re-derives the meme's `kind` from its new behaviour (`share → cooperative`, `attack → aggressive`). Apply `inventory_cap` and push. Emit `Event::Transmission` and (on mutation) `Event::Mutation`.
+4. **`transmission_phase` (`world.rs`)**: ambient, not driven by the sampled action. In shuffled order, each carrier offers each meme to each adjacent neighbor and rolls `Simulation::adoption_probability`. A success copies the meme through `copy_meme`, which allocates a `MemeId`, records the channel in the lineage, and rolls mutation. Conflict resolution and the inventory cap apply in `try_acquire`. Emits `Event::Transmission { channel }` and, on mutation, `Event::Mutation`.
 
-5. **`reproduction_phase` (`world.rs`)** — iterate in `AgentId` order; for each agent meeting `energy ≥ reproduction.energy_threshold && age ≥ reproduction.min_age`, find an adjacent partner with the same energy precondition (i < j to avoid double counting). Both parents pay `offspring_energy_cost`. Offspring takes traits inherited from union of parents with `agents.trait_mutation_rate` per-trait reroll, social-copying-bias = average of parents, and memes inherited per parent at `reproduction.inherit_meme_prob` (each gets a fresh `MemeId` + `LineageOrigin::Inheritance` node). With 20% probability and a free inventory slot, fuse `parents[i].inventory[0]` and `parents[j].inventory[0]` via `mutation::recombine` (the child's `kind` is derived from its resulting `effect`, then routed through conflict resolution so it can't violate the no-two-conflicting-memes invariant) → `Event::Recombination`. Emit `Event::Birth`.
+5. **`reproduction_phase` (`world.rs`)**: in shuffled order, pair each fertile agent (`energy ≥ energy_threshold`, `age ≥ min_age`) with an adjacent fertile partner that has not bred this tick. Both pay `offspring_energy_cost`. The child records both parents (for `Kin`), lands on a random neighboring cell, inherits traits with `trait_mutation_rate` rerolls, and inherits each parent meme with `inherit_meme_prob` (`Channel::Inheritance`). With 20% probability it also receives a recombinant of one random meme from each parent, routed through conflict resolution. Emits `Event::Birth`.
 
 6. **`death_phase` (`world.rs`)** — agents with `age ≥ max_age` die (`cause: Aging`). Trust map entries decay by 1% per tick; entries with `|trust| < 0.05` are dropped.
 
 7. **`world_maintenance_phase` (`world.rs`)** — for each empty cell, `SimRng::gen_bool(food.regrowth_rate)` to spawn food. O(W·H) per tick.
 
-8. **`emit_metrics_phase` (`world.rs`)** — walk all living agents to compute per-tick aggregates: `population_by_trait` counts, `meme_count`, `carriers_by_kind[7]` (carriers, not instances, per `data-model.md`), `meme_prevalence_by_kind = carriers / alive`, `mean_energy`, `mean_age`. Then `diversity_shannon = shannon_diversity(prevalence)` and `dominance_top1_fraction = top1_fraction(prevalence)`. Emit `Event::Tick(Box<Metrics>)`. Detect first-time population/meme extinction and emit `Event::Extinction` exactly once each. Every `run.cluster_snapshot_every` ticks, run `compute_clusters` (Jaccard on inventory-kind sets, threshold `0.6`) → `Event::ClusterSnapshot`.
+8. **`emit_metrics_phase` (`world.rs`)**: walk all living agents to compute per-tick aggregates: `population_by_trait` counts, `meme_count`, `carriers_by_kind[7]` (carriers, not instances, per `data-model.md`), `meme_prevalence_by_kind = carriers / alive`, `horizontal_fraction_by_kind` (carriers whose meme arrived by transmission or imitation), `mean_transmissibility_by_kind`, `mean_energy`, `mean_age`. Then `diversity_shannon = shannon_diversity(prevalence)` and `dominance_top1_fraction = top1_fraction(prevalence)`. Emit `Event::Tick(Box<Metrics>)`. Detect first-time population/meme extinction and emit `Event::Extinction` exactly once each. Every `run.cluster_snapshot_every` ticks, run `compute_clusters` (Jaccard on inventory-kind sets, threshold `0.6`) → `Event::ClusterSnapshot`.
 
-After phase 8, `tick += 1` and the next call to `step()` repeats.
+After phase 8, dead agents are dropped, `tick += 1`, and the next call to `step()` repeats. Agents stay sorted by id, so `id_to_index` is a binary search.
 
 ## Determinism contract
 
@@ -373,14 +428,16 @@ After phase 8, `tick += 1` and the next call to `step()` repeats.
 The contract has two tripwires:
 
 - `crates/meme-garden-core/src/world.rs::tests::same_seed_same_metrics` — paired `Simulation` instances with the same seed produce identical event JSON for 100 ticks.
-- `crates/meme-garden-core/tests/milestone.rs::milestone_ensemble_direction_is_recorded` — the cooperative-vs-selfish experiment's *direction* of survival under low/mid/high scarcity is stable across re-runs. If the simulator changes shape, this fails and the milestone outcome has to be reconfirmed deliberately.
+- `crates/meme-garden-core/tests/milestone.rs::rerun_is_bit_identical`: each milestone preset replays to identical events.
+
+Win-rates are outcomes, not invariants, so no test pins them. `scripts/sweep-matrix.sh` regenerates them and the null-model column is the sanity check.
 
 ## Run artifacts
 
 Each run writes three files under `runs/<YYYYMMDD-HHMMSS>-<short-name>/`, created by `crates/meme-garden-cli/src/export.rs::RunWriter`:
 
 - `config.toml` — byte-identical resolved configuration (after `scarcity.apply_scarcity()`), so the artifact is self-describing.
-- `events.jsonl` — line-delimited JSON. First record is `{"kind":"header","schema_version":1,"run_id":"...","core_version":"..."}`. Subsequent records are tagged-union `Event`s: `tick`, `birth`, `death`, `transmission`, `mutation`, `recombination`, `meme_forgotten`, `extinction`, `cluster_snapshot`.
+- `events.jsonl` — line-delimited JSON. First record is `{"kind":"header","schema_version":2,"run_id":"...","core_version":"..."}`. Version 2 adds `channel` to `transmission` events, and the horizontal-fraction and transmissibility columns to `tick` records and `summary.csv`. Subsequent records are tagged-union `Event`s: `tick`, `birth`, `death`, `transmission`, `mutation`, `recombination`, `meme_forgotten`, `extinction`, `cluster_snapshot`.
 - `summary.csv` — flat per-tick summary, header first row. Same first columns as the POC's CSV for backward-compatible tooling.
 
 `RunWriter::finalize` flushes and `fsync`s both files so a `kill -9`'d run leaves recoverable artifacts. The contract for the JSONL stream lives at [`specs/001-meme-garden-mvp/contracts/metrics.schema.md`](specs/001-meme-garden-mvp/contracts/metrics.schema.md).
@@ -391,7 +448,7 @@ From [`.specify/memory/constitution.md`](.specify/memory/constitution.md):
 
 - **I. Determinism Is Sacred (NON-NEGOTIABLE)** — every RNG flows through `SimRng`; same `(seed, config)` ⇒ bit-identical metrics.
 - **II. Pure Core, Impure Edges** — `meme-garden-core` reads config but writes nothing; the CLI owns file I/O and the TUI.
-- **III. Stable Iteration Order** — agents are processed in `AgentId` order; `HashMap` iteration is banned in the hot path.
+- **III. Stable Iteration Order**: agents are processed in `AgentId` order or a per-tick permutation from `SimRng`; `HashMap` iteration is banned in the hot path.
 - **IV. Symbolic Memes, Not Black Boxes** — memes are bounded `{trigger, target, effect, strength, transmissibility, mutation_rate, cognitive_cost, lineage}`; no LLM or arbitrary-code execution inside `Simulation::step`.
 - **V. Metrics-First Experimentation** — every behavioral claim must be answerable from the metrics stream, not from eyeballing the TUI.
 
@@ -403,11 +460,13 @@ PRs that touch the simulator MUST address each principle in the description (eve
 cargo test --workspace
 ```
 
-49 tests across 13 files. The load-bearing ones:
+70 tests across 15 integration files plus unit tests. The load-bearing ones:
 
-- `world::tests::same_seed_same_metrics` — Principle I gate.
-- `crates/meme-garden-core/tests/milestone.rs::milestone_ensemble_direction_is_recorded` — survival-direction regression.
-- `crates/meme-garden-core/tests/tui_headless_equivalence.rs::drain_cadence_does_not_affect_outputs` — proves the TUI cannot influence the metrics stream.
+- `world::tests::same_seed_same_metrics`: Principle I gate.
+- `crates/meme-garden-core/tests/grammar.rs`: every meme field changes behavior (target, move direction, trust signals, stances, kinship, superinfection).
+- `crates/meme-garden-core/tests/milestone.rs`: each ablation removes exactly the path it names, and channels are tracked.
+- `crates/meme-garden-core/tests/accounting.rs`: per-tick counters match the event stream, and `Birth` lists exactly the memes the child holds.
+- `crates/meme-garden-core/tests/drain_cadence.rs::drain_cadence_does_not_affect_outputs`: draining events on any cadence yields the same stream.
 - `crates/meme-garden-core/tests/lineage.rs::every_live_meme_traces_to_a_starter` — lineage closure invariant.
 - `crates/meme-garden-core/tests/mutation.rs::mutated_memes_stay_in_enum_ranges` — bounded-mutation invariant.
 
@@ -417,9 +476,8 @@ Tracked in [`specs/001-meme-garden-mvp/tasks.md`](specs/001-meme-garden-mvp/task
 
 - LLM-backed implementations of the three AI seams (in a future `meme-garden-ai` crate; `meme-garden-core` stays HTTP-free).
 - A lineage-tree visualization pane in the TUI.
-- A `sweep` subcommand that runs a parameter grid in one invocation.
 - A `replay` subcommand that re-renders a finished run from `events.jsonl` without re-running the simulator.
-- Mutation of `transmissibility` and `mutation_rate` themselves (currently fixed per-meme, by design — keeps the milestone interpretable).
+- Mutation of `mutation_rate` itself, and intervals on the transmissibility means in `sweep`.
 - Connected-component cultural clusters (currently Jaccard threshold-based).
 - Property-based fuzzing of the mutation operator (`proptest`).
 - Removing the legacy-config adapter in `config.rs` (deferred from MVP polish; see `tasks.md::T080`).

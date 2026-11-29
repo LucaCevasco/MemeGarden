@@ -31,6 +31,7 @@ pub fn prototype(
         transmissibility,
         mutation_rate,
         cognitive_cost,
+        acquired_via: Default::default(),
     }
 }
 
@@ -38,7 +39,7 @@ pub fn share_with_allies() -> Meme {
     prototype(
         MemeKind::Cooperative,
         Trigger::NearAlly,
-        TargetSelector::LowEnergyAgent,
+        TargetSelector::Ally,
         Effect::Share,
         0.7,
         0.45,
@@ -77,7 +78,7 @@ pub fn attack_low_energy_outsiders() -> Meme {
     prototype(
         MemeKind::Aggressive,
         Trigger::NearStranger,
-        TargetSelector::LowEnergyAgent,
+        TargetSelector::Stranger,
         Effect::Attack,
         0.6,
         0.45,

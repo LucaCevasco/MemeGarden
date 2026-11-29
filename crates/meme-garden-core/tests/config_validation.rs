@@ -94,3 +94,41 @@ fn legacy_config_adapts() {
     assert_eq!(cfg.memes.seed[0].name, "share_with_allies");
     cfg.validate().expect("adapted config should validate");
 }
+
+#[test]
+fn with_override_sets_existing_keys_and_rejects_typos() {
+    let cfg = SimConfig::from_toml_str(include_str!(
+        "../../../configs/presets/cooperation-vs-selfish-low.toml"
+    ))
+    .unwrap();
+    let changed = cfg
+        .with_override("cognition.contagion_cost=0.2")
+        .unwrap()
+        .with_override("run.horizon = 50")
+        .unwrap();
+    assert_eq!(changed.cognition.contagion_cost, 0.2);
+    assert_eq!(changed.run.horizon, 50);
+    assert!(cfg.with_override("cognition.contagoin_cost=0.2").is_err());
+    assert!(cfg.with_override("cognition.contagion_cost").is_err());
+    assert!(cfg.with_override("run.horizon=\"soon\"").is_err());
+}
+
+#[test]
+fn new_knobs_are_range_checked() {
+    let cfg = SimConfig::from_toml_str(include_str!(
+        "../../../configs/presets/parasitic-memes.toml"
+    ))
+    .unwrap();
+    assert!(cfg.validate().is_ok());
+    for bad in [
+        "cognition.contagion_cost=-0.1",
+        "transmission.superinfection=1.5",
+        "mutation.rate_scale=-1.0",
+        "mutation.transmissibility_jitter_max=-0.1",
+    ] {
+        assert!(
+            cfg.with_override(bad).unwrap().validate().is_err(),
+            "{bad} passed validation"
+        );
+    }
+}

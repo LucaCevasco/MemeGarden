@@ -1,12 +1,17 @@
 //! Per-tick policy resolution. Translates an agent's perception, traits, and
-//! meme inventory into a concrete `Action`. The decision path is deterministic
-//! given `(agent_state, perception, rng)`.
+//! meme inventory into a concrete `Action` plus a transmission `Stance`. The
+//! decision path is deterministic given `(agent_state, perception, rng)`.
 
 use crate::action::{Action, Direction};
 use crate::agent::{Agent, AgentId, AgentTrait, Position};
 use crate::config::SimConfig;
-use crate::meme::{Effect, Trigger};
+use crate::meme::{Effect, Meme, TargetSelector, Trigger};
 use crate::rng::SimRng;
+
+/// Neighbors within this Chebyshev radius are perceived.
+pub const PERCEPTION_RADIUS: i32 = 4;
+/// Trust change applied by an `IncreaseTrust` / `DecreaseTrust` action.
+pub const TRUST_SIGNAL: f32 = 0.2;
 
 /// Snapshot of an agent's neighborhood, computed once per tick in the perception
 /// phase and consumed by the policy phase. Read-only.
@@ -15,7 +20,7 @@ pub struct Perception {
     pub agent_id: AgentId,
     pub position: Position,
     pub adjacent_food: smallvec::SmallVec<[(i32, i32); 4]>,
-    /// All neighbors in 4-cell radius (chebyshev), sorted by `AgentId`.
+    /// All neighbors within `PERCEPTION_RADIUS`, sorted by `AgentId`.
     pub neighbors: Vec<NeighborInfo>,
     pub hungry: bool,
     pub attacked_recently: bool,
@@ -26,120 +31,86 @@ pub struct NeighborInfo {
     pub id: AgentId,
     pub position: Position,
     pub energy: f32,
-    /// `trust >= 0.0` is "ally"; the threshold is configurable elsewhere.
-    pub trust: f32,
+    /// In-group: the viewer trusts them, or (absent distrust) they carry a meme
+    /// of a kind the viewer also carries. Everyone else is a stranger.
+    pub ally: bool,
     pub is_kin: bool,
-    pub shares_meme: bool,
     pub high_energy: bool,
     pub low_energy: bool,
 }
 
-/// Pick an action for `agent` given its current perception. Implements the
-/// policy resolution algorithm specified in `data-model.md §State transitions`:
-/// start from a uniform-ish default distribution; for each matching meme in
-/// inventory order, multiplicatively bias the distribution toward the meme's
-/// effect by `strength`.
-pub fn compute_action(
+/// Transmission-phase modifiers chosen this tick. `broadcast` raises the odds
+/// of pushing memes to selected neighbors; `refuse` lowers the odds of adopting
+/// memes from them. Each holds the strongest active meme's selector and strength.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stance {
+    pub broadcast: Option<(TargetSelector, f32)>,
+    pub refuse: Option<(TargetSelector, f32)>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Decision {
+    pub action: Action,
+    pub stance: Stance,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Category {
+    Move,
+    Eat,
+    Share,
+    Attack,
+    Imitate,
+    Signal,
+    Idle,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Proposal {
+    weight: f32,
+    category: Category,
+    driver: Option<Effect>,
+    selector: Option<TargetSelector>,
+}
+
+fn category_of(effect: Effect) -> Option<Category> {
+    match effect {
+        Effect::MoveToward | Effect::MoveAway => Some(Category::Move),
+        Effect::Share => Some(Category::Share),
+        Effect::Attack => Some(Category::Attack),
+        Effect::Imitate => Some(Category::Imitate),
+        Effect::IncreaseTrust | Effect::DecreaseTrust => Some(Category::Signal),
+        Effect::TransmitMeme | Effect::RefuseInteraction => None,
+    }
+}
+
+pub fn selects(selector: TargetSelector, n: &NeighborInfo) -> bool {
+    match selector {
+        TargetSelector::Self_ => false,
+        TargetSelector::Kin => n.is_kin,
+        TargetSelector::Ally => n.ally,
+        TargetSelector::Stranger => !n.ally,
+        TargetSelector::HighEnergyAgent => n.high_energy,
+        TargetSelector::LowEnergyAgent => n.low_energy,
+    }
+}
+
+fn eligible(
+    category: Category,
     agent: &Agent,
-    perception: &Perception,
+    p: &Perception,
     cfg: &SimConfig,
-    rng: &mut SimRng,
-) -> Action {
-    // 1) Build a coarse action category distribution. Categories are:
-    //    [Move, Eat, Share, Attack, Imitate, Idle]
-    // Transmission and reproduction are ambient — they run in their own phases
-    // for every eligible agent regardless of the sampled action, so they are not
-    // sampled here.
-    const N: usize = 6;
-    let mut weights = [1.0_f32; N];
-
-    // 2) Trait-based default biases.
-    if agent.has_trait(AgentTrait::Generous) {
-        weights[2] *= 1.4; // Share
-    }
-    if agent.has_trait(AgentTrait::Cautious) {
-        weights[3] *= 0.6; // Attack
-        weights[0] *= 1.2; // Move
-    }
-    if agent.has_trait(AgentTrait::Aggressive) {
-        weights[3] *= 1.6; // Attack
-    }
-    if agent.has_trait(AgentTrait::Conformist) {
-        weights[4] *= 1.3; // Imitate
-    }
-
-    // 3) Hunger / food bias.
-    if perception.hungry && !perception.adjacent_food.is_empty() {
-        weights[1] *= 3.0; // Eat
-    } else if !perception.adjacent_food.is_empty() {
-        weights[1] *= 1.5;
-    }
-    if perception.hungry && perception.adjacent_food.is_empty() {
-        weights[0] *= 1.5; // Move (forage)
-    }
-
-    // 4) Meme-driven biases. Each meme whose trigger matches multiplies the
-    //    weight of the action category corresponding to its effect.
-    for meme in &agent.inventory {
-        if !trigger_matches(meme.trigger, perception) {
-            continue;
-        }
-        let cat = effect_to_category(meme.effect);
-        // Multiplicative bias: 1 + strength means a strength=0.7 meme triples
-        // its category's weight (1 + 0.7 = 1.7x).
-        weights[cat] *= 1.0 + meme.strength.clamp(0.0, 1.0);
-    }
-
-    // 5) Disable categories that have no valid target.
-    if perception.adjacent_food.is_empty() {
-        weights[1] = 0.0; // Eat
-    }
-    if !any_neighbor_satisfying(&perception.neighbors, perception.position, |n| {
-        adjacent(perception.position, n.position) && n.energy < cfg.sharing.share_threshold
-    }) {
-        weights[2] = 0.0; // Share
-    }
-    if !any_neighbor_satisfying(&perception.neighbors, perception.position, |n| {
-        adjacent(perception.position, n.position) && n.energy < agent.energy
-    }) {
-        weights[3] = 0.0; // Attack
-    }
-    if perception.neighbors.is_empty() {
-        weights[4] = 0.0; // Imitate
-    }
-
-    // 6) Sample a category.
-    let total: f32 = weights.iter().sum();
-    if total <= 0.0 {
-        return Action::Idle;
-    }
-    let mut r = (rng.gen_u32() as f32 / u32::MAX as f32) * total;
-    let mut category = 5; // default Idle
-    for (i, w) in weights.iter().enumerate() {
-        if r < *w {
-            category = i;
-            break;
-        }
-        r -= *w;
-    }
-
-    // 7) Translate category to a concrete Action by picking a target where needed.
+    n: &NeighborInfo,
+) -> bool {
     match category {
-        0 => sample_move(perception, agent, rng),
-        1 => Action::Eat,
-        2 => match pick_share_target(perception, agent, cfg) {
-            Some(t) => Action::Share(t),
-            None => Action::Idle,
-        },
-        3 => match pick_attack_target(perception, agent) {
-            Some(t) => Action::Attack(t),
-            None => Action::Idle,
-        },
-        4 => match pick_imitate_target(perception) {
-            Some(t) => Action::Imitate(t),
-            None => Action::Idle,
-        },
-        _ => Action::Idle,
+        Category::Share => {
+            agent.energy > cfg.sharing.share_threshold
+                && adjacent(p.position, n.position)
+                && n.energy < cfg.sharing.share_threshold
+        }
+        Category::Attack => adjacent(p.position, n.position) && n.energy < agent.energy,
+        Category::Imitate | Category::Move | Category::Signal => true,
+        Category::Eat | Category::Idle => false,
     }
 }
 
@@ -150,101 +121,203 @@ pub fn trigger_matches(trigger: Trigger, p: &Perception) -> bool {
         Trigger::NearAlly => p
             .neighbors
             .iter()
-            .any(|n| n.trust >= 0.0 && adjacent(p.position, n.position)),
+            .any(|n| n.ally && adjacent(p.position, n.position)),
         Trigger::NearStranger => p
             .neighbors
             .iter()
-            .any(|n| n.trust < 0.0 && adjacent(p.position, n.position)),
+            .any(|n| !n.ally && adjacent(p.position, n.position)),
         Trigger::AttackedRecently => p.attacked_recently,
         Trigger::SawAgentGainEnergy => p.neighbors.iter().any(|n| n.high_energy),
     }
 }
 
-fn effect_to_category(effect: Effect) -> usize {
-    match effect {
-        Effect::MoveToward | Effect::MoveAway => 0,
-        Effect::Share | Effect::IncreaseTrust => 2,
-        Effect::Attack | Effect::DecreaseTrust => 3,
-        Effect::Imitate => 4,
-        // TransmitMeme/RefuseInteraction have no sampled action category; they
-        // fall through to Idle (category 5).
-        Effect::TransmitMeme | Effect::RefuseInteraction => 5,
+fn is_active(meme: &Meme, agent: &Agent, p: &Perception, cfg: &SimConfig) -> bool {
+    if meme.strength <= 0.0 || !trigger_matches(meme.trigger, p) {
+        return false;
+    }
+    match category_of(meme.effect) {
+        Some(cat) => p
+            .neighbors
+            .iter()
+            .any(|n| selects(meme.target, n) && eligible(cat, agent, p, cfg, n)),
+        None => true,
     }
 }
 
-fn sample_move(p: &Perception, agent: &Agent, rng: &mut SimRng) -> Action {
-    // Bias toward food if adjacent.
+pub fn compute_action(
+    agent: &Agent,
+    p: &Perception,
+    cfg: &SimConfig,
+    rng: &mut SimRng,
+) -> Decision {
+    let mut options: Vec<Proposal> = Vec::with_capacity(8 + agent.inventory.len());
+    let base = |weight: f32, category: Category| Proposal {
+        weight,
+        category,
+        driver: None,
+        selector: None,
+    };
+
+    let mut move_w = 1.0;
+    let mut eat_w = 0.0;
+    let mut share_w = 0.0;
+    let mut attack_w = 0.0;
+    let mut imitate_w = 1.0;
+    if agent.has_trait(AgentTrait::Generous) {
+        share_w += 1.0;
+    }
+    if agent.has_trait(AgentTrait::Aggressive) {
+        attack_w += 1.0;
+    }
+    if agent.has_trait(AgentTrait::Cautious) {
+        attack_w *= 0.6;
+        move_w *= 1.2;
+    }
+    if agent.has_trait(AgentTrait::Conformist) {
+        imitate_w *= 1.3;
+    }
+    if !p.adjacent_food.is_empty() {
+        eat_w = if p.hungry { 3.0 } else { 1.5 };
+    } else if p.hungry {
+        move_w *= 1.5;
+    }
+    let any_eligible = |cat: Category| p.neighbors.iter().any(|n| eligible(cat, agent, p, cfg, n));
+    options.push(base(move_w, Category::Move));
+    options.push(base(eat_w, Category::Eat));
+    if any_eligible(Category::Share) {
+        options.push(base(share_w, Category::Share));
+    }
+    if any_eligible(Category::Attack) {
+        options.push(base(attack_w, Category::Attack));
+    }
+    if !p.neighbors.is_empty() {
+        options.push(base(imitate_w, Category::Imitate));
+    }
+    options.push(base(1.0, Category::Idle));
+
+    let mut stance = Stance::default();
+    for meme in &agent.inventory {
+        if !is_active(meme, agent, p, cfg) {
+            continue;
+        }
+        let strength = meme.strength.clamp(0.0, 1.0);
+        match category_of(meme.effect) {
+            Some(category) => options.push(Proposal {
+                weight: strength,
+                category,
+                driver: Some(meme.effect),
+                selector: Some(meme.target),
+            }),
+            None => {
+                let slot = match meme.effect {
+                    Effect::TransmitMeme => &mut stance.broadcast,
+                    _ => &mut stance.refuse,
+                };
+                if slot.map_or(true, |(_, s)| strength > s) {
+                    *slot = Some((meme.target, strength));
+                }
+            }
+        }
+    }
+
+    let total: f32 = options.iter().map(|o| o.weight).sum();
+    let mut r = (rng.gen_u32() as f32 / u32::MAX as f32) * total;
+    let mut chosen = None;
+    for o in &options {
+        if o.weight > 0.0 && r < o.weight {
+            chosen = Some(*o);
+            break;
+        }
+        r -= o.weight;
+    }
+    let Some(chosen) = chosen else {
+        return Decision {
+            action: Action::Idle,
+            stance,
+        };
+    };
+
+    let candidates: Vec<&NeighborInfo> = p
+        .neighbors
+        .iter()
+        .filter(|n| eligible(chosen.category, agent, p, cfg, n))
+        .filter(|n| chosen.selector.map_or(true, |s| selects(s, n)))
+        .collect();
+    let lowest_energy = || {
+        candidates
+            .iter()
+            .min_by(|a, b| a.energy.total_cmp(&b.energy))
+            .map(|n| n.id)
+    };
+    let nearest = || {
+        candidates
+            .iter()
+            .min_by_key(|n| chebyshev(p.position, n.position))
+            .copied()
+    };
+
+    let action = match chosen.category {
+        Category::Move => match (chosen.driver, nearest()) {
+            (Some(Effect::MoveToward), Some(n)) => {
+                Action::Move(step_toward(p.position, n.position))
+            }
+            (Some(Effect::MoveAway), Some(n)) => Action::Move(step_away(p.position, n.position)),
+            _ => sample_move(p, rng),
+        },
+        Category::Eat => Action::Eat,
+        Category::Share => lowest_energy().map_or(Action::Idle, Action::Share),
+        Category::Attack => lowest_energy().map_or(Action::Idle, Action::Attack),
+        Category::Imitate => candidates
+            .iter()
+            .max_by(|a, b| a.energy.total_cmp(&b.energy))
+            .map_or(Action::Idle, |n| Action::Imitate(n.id)),
+        Category::Signal => match (chosen.driver, nearest()) {
+            (Some(Effect::IncreaseTrust), Some(n)) => Action::Signal(n.id, TRUST_SIGNAL),
+            (Some(Effect::DecreaseTrust), Some(n)) => Action::Signal(n.id, -TRUST_SIGNAL),
+            _ => Action::Idle,
+        },
+        Category::Idle => Action::Idle,
+    };
+    Decision { action, stance }
+}
+
+fn sample_move(p: &Perception, rng: &mut SimRng) -> Action {
     if !p.adjacent_food.is_empty() {
         let idx = rng.gen_range_usize(0, p.adjacent_food.len());
         let (fx, fy) = p.adjacent_food[idx];
-        let dx = fx - p.position.x;
-        let dy = fy - p.position.y;
-        let dir = match (dx.signum(), dy.signum()) {
-            (1, _) => Direction::East,
-            (-1, _) => Direction::West,
-            (_, 1) => Direction::South,
-            (_, -1) => Direction::North,
-            _ => Direction::North,
-        };
-        return Action::Move(dir);
-    }
-    // Otherwise: if there's a cautious-triggering meme and a stranger nearby,
-    // move away; otherwise uniform random direction.
-    let stranger_dir = p
-        .neighbors
-        .iter()
-        .find(|n| n.trust < 0.0 && adjacent(p.position, n.position))
-        .map(|n| (n.position.x - p.position.x, n.position.y - p.position.y));
-    if let Some((sx, sy)) = stranger_dir {
-        // Move away.
-        let dir = match (sx.signum(), sy.signum()) {
-            (1, _) => Direction::West,
-            (-1, _) => Direction::East,
-            (_, 1) => Direction::North,
-            (_, -1) => Direction::South,
-            _ => Direction::North,
-        };
-        return Action::Move(dir);
+        return Action::Move(step_toward(p.position, Position::new(fx, fy)));
     }
     let idx = rng.gen_range_usize(0, Direction::ALL.len());
-    let _ = agent; // silence unused warning when policy needs no extra agent state
     Action::Move(Direction::ALL[idx])
 }
 
-fn pick_share_target(p: &Perception, agent: &Agent, cfg: &SimConfig) -> Option<AgentId> {
-    if agent.energy <= cfg.sharing.share_threshold {
-        return None;
+fn step_toward(from: Position, to: Position) -> Direction {
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    if dx.abs() >= dy.abs() && dx != 0 {
+        if dx > 0 {
+            Direction::East
+        } else {
+            Direction::West
+        }
+    } else if dy > 0 {
+        Direction::South
+    } else {
+        Direction::North
     }
-    p.neighbors
-        .iter()
-        .find(|n| adjacent(p.position, n.position) && n.energy < cfg.sharing.share_threshold)
-        .map(|n| n.id)
 }
 
-fn pick_attack_target(p: &Perception, agent: &Agent) -> Option<AgentId> {
-    p.neighbors
-        .iter()
-        .find(|n| adjacent(p.position, n.position) && n.energy < agent.energy)
-        .map(|n| n.id)
+fn step_away(from: Position, threat: Position) -> Direction {
+    match step_toward(from, threat) {
+        Direction::North => Direction::South,
+        Direction::South => Direction::North,
+        Direction::East => Direction::West,
+        Direction::West => Direction::East,
+    }
 }
 
-fn pick_imitate_target(p: &Perception) -> Option<AgentId> {
-    p.neighbors
-        .iter()
-        .max_by(|a, b| {
-            a.energy
-                .partial_cmp(&b.energy)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
-        .map(|n| n.id)
-}
-
-fn any_neighbor_satisfying(
-    neighbors: &[NeighborInfo],
-    _pos: Position,
-    pred: impl Fn(&NeighborInfo) -> bool,
-) -> bool {
-    neighbors.iter().any(pred)
+fn chebyshev(a: Position, b: Position) -> i32 {
+    (a.x - b.x).abs().max((a.y - b.y).abs())
 }
 
 /// Manhattan-adjacent (4-neighborhood).
@@ -252,4 +325,8 @@ pub fn adjacent(a: Position, b: Position) -> bool {
     let dx = (a.x - b.x).abs();
     let dy = (a.y - b.y).abs();
     dx + dy == 1
+}
+
+pub fn in_range(a: Position, b: Position) -> bool {
+    chebyshev(a, b) <= PERCEPTION_RADIUS
 }

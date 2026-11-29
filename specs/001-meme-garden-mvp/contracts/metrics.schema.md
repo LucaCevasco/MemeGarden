@@ -60,7 +60,7 @@ Death:
 Transmission:
 
 ```json
-{ "kind": "transmission", "tick": 12, "from": 4, "to": 21, "meme": 4 }
+{ "kind": "transmission", "tick": 12, "from": 4, "to": 21, "meme": 4, "channel": "transmission" }
 ```
 
 Mutation:
@@ -117,7 +117,7 @@ each event record or use the "next `kind: tick`" record as the closing marker.
 Header:
 
 ```csv
-tick,alive,food_count,meme_count,prevalence_cooperative,prevalence_aggressive,prevalence_defensive,prevalence_imitative,prevalence_punitive,prevalence_conformist,prevalence_mutant,diversity_shannon,dominance_top1,mean_energy,mean_age,transmissions,mutations,births,deaths
+tick,alive,food_count,meme_count,prevalence_cooperative,prevalence_defensive,prevalence_imitative,prevalence_aggressive,prevalence_punitive,prevalence_conformist,prevalence_mutant,horizontal_cooperative,horizontal_defensive,horizontal_imitative,horizontal_aggressive,horizontal_punitive,horizontal_conformist,horizontal_mutant,transmissibility_cooperative,transmissibility_defensive,transmissibility_imitative,transmissibility_aggressive,transmissibility_punitive,transmissibility_conformist,transmissibility_mutant,hybrid_prevalence,hybrid_cooperative_fraction,diversity_shannon,dominance_top1,mean_energy,mean_age,transmissions,mutations,births,deaths
 ```
 
 One row per emitted tick. Floats formatted with 4 decimal places for prevalence /
@@ -137,8 +137,10 @@ embedding would make the file large and prone to drift if hand-edited.
 The first line of `events.jsonl` MUST be a header record:
 
 ```json
-{ "kind": "header", "schema_version": 1, "run_id": "20260519-103045-cooperation-vs-selfish-low", "core_version": "0.1.0" }
+{ "kind": "header", "schema_version": 2, "run_id": "20260519-103045-cooperation-vs-selfish-low", "core_version": "0.1.0" }
 ```
+
+Version 2 added `channel` (`transmission` or `imitation`) to `transmission` events, and the `horizontal_*` and `transmissibility_*` fields to tick records and `summary.csv`.
 
 A reader that sees `schema_version > N` (where N is its supported version) MUST refuse
 to load the file with a clear error. `schema_version` bumps follow the same MAJOR/MINOR

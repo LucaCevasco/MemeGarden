@@ -22,6 +22,8 @@ pub enum ConfigError {
     UnknownStarterMeme(String),
     #[error("invalid scarcity level: '{0}' (expected one of low, mid, high, custom)")]
     InvalidScarcityLevel(String),
+    #[error("bad override '{0}' (expected section.key=value naming an existing key)")]
+    BadOverride(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +84,9 @@ fn default_scarcity_level() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CognitionConfig {
     pub inventory_cap: u32,
+    /// Energy each carried meme drains per tick per unit of transmissibility.
+    #[serde(default)]
+    pub contagion_cost: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,12 +95,26 @@ pub struct TransmissionConfig {
     pub social_copying_bias_mean: f32,
     pub social_copying_bias_std: f32,
     pub prestige_boost: f32,
+    /// Chance that an incoming variant displaces a resident meme of the same
+    /// kind.
+    #[serde(default)]
+    pub superinfection: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MutationConfig {
     pub strength_jitter_max: f32,
     pub enum_swap_probability: f32,
+    /// Max ± delta on `transmissibility` when a mutation picks that field.
+    #[serde(default)]
+    pub transmissibility_jitter_max: f32,
+    /// Multiplies every meme's per-copy `mutation_rate`.
+    #[serde(default = "default_rate_scale")]
+    pub rate_scale: f32,
+}
+
+fn default_rate_scale() -> f32 {
+    1.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -206,6 +225,29 @@ impl SimConfig {
         Self::from_toml_str(&text)
     }
 
+    /// Return a copy with one `section.key=value` assignment applied. The key
+    /// must already exist, so a typo fails instead of being ignored.
+    pub fn with_override(&self, assignment: &str) -> Result<Self, ConfigError> {
+        let bad = || ConfigError::BadOverride(assignment.to_string());
+        let (path, raw) = assignment.split_once('=').ok_or_else(bad)?;
+        let value = toml::from_str::<toml::Table>(&format!("v = {}", raw.trim()))
+            .map_err(|_| bad())?
+            .remove("v")
+            .ok_or_else(bad)?;
+        let mut doc = toml::Table::try_from(self)?;
+        let mut keys = path.trim().split('.').peekable();
+        let mut table = &mut doc;
+        while let Some(key) = keys.next() {
+            let slot = table.get_mut(key).ok_or_else(bad)?;
+            if keys.peek().is_none() {
+                *slot = value;
+                break;
+            }
+            table = slot.as_table_mut().ok_or_else(bad)?;
+        }
+        Ok(toml::Value::Table(doc).try_into()?)
+    }
+
     pub fn to_toml_string(&self) -> Result<String, ConfigError> {
         Ok(toml::to_string_pretty(self)?)
     }
@@ -249,6 +291,10 @@ impl SimConfig {
         in_unit("attack.retaliation_chance", self.attack.retaliation_chance)?;
         in_unit("conflict.recombine_share", self.conflict.recombine_share)?;
         in_unit(
+            "transmission.superinfection",
+            self.transmission.superinfection,
+        )?;
+        in_unit(
             "agents.trait_mutation_rate",
             self.agents.trait_mutation_rate,
         )?;
@@ -262,6 +308,12 @@ impl SimConfig {
             "transmission.social_copying_bias_std",
             self.transmission.social_copying_bias_std,
         )?;
+        non_negative(
+            "mutation.transmissibility_jitter_max",
+            self.mutation.transmissibility_jitter_max,
+        )?;
+        non_negative("mutation.rate_scale", self.mutation.rate_scale)?;
+        non_negative("cognition.contagion_cost", self.cognition.contagion_cost)?;
 
         positive_u32("agents.count", self.agents.count)?;
         positive_u32("agents.max_age", self.agents.max_age)?;
@@ -434,16 +486,23 @@ impl From<LegacySimConfig> for SimConfig {
             scarcity: ScarcityConfig {
                 level: "custom".into(),
             },
-            cognition: CognitionConfig { inventory_cap: 8 },
+            cognition: CognitionConfig {
+                inventory_cap: 8,
+                contagion_cost: 0.0,
+            },
             transmission: TransmissionConfig {
                 base_rate: l.meme.transmissibility,
                 social_copying_bias_mean: 0.5,
                 social_copying_bias_std: 0.15,
                 prestige_boost: 0.10,
+
+                superinfection: 0.0,
             },
             mutation: MutationConfig {
                 strength_jitter_max: 0.10,
                 enum_swap_probability: 0.20,
+                transmissibility_jitter_max: 0.0,
+                rate_scale: 1.0,
             },
             conflict: ConflictConfig::default_value(),
             reproduction: ReproductionConfig {
