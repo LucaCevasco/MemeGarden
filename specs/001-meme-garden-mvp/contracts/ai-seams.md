@@ -53,7 +53,8 @@ pub struct NoopProvider;
 
 impl MemeNamer for NoopProvider {
     fn name(&self, meme: &Meme) -> String {
-        format!("meme:{:?}:{:?}/{:?}", meme.kind, meme.trigger, meme.effect)
+        // e.g. "When an ally is next to it, share energy with an ally."
+        meme.describe()
     }
 }
 

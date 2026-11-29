@@ -148,6 +148,12 @@ milestone interpretable).
 - A clean expansion path: a later iteration can opt these fields into the mutation
   surface without changing call sites.
 
+**Update (2026-11)**: both fields now mutate. `transmissibility` jitters within
+`mutation.transmissibility_jitter_max` against a host cost (`cognition.contagion_cost`),
+and `mutation_rate` within `mutation.rate_jitter_max` (off by default). Without this, a
+meme could not evolve to spread at its host's expense. See README §Do memes evolve to
+exploit their hosts?
+
 **Alternatives considered**:
 
 - *Mutate every field*: Bigger search space, harder to attribute outcomes to anything.
