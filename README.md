@@ -11,13 +11,15 @@ A controlled **memetic petri dish**. Little agents live on a grid. They eat, mov
 ## Index
 
 1. [The idea](#the-idea)
-2. [The question we want to answer first](#the-question-we-want-to-answer-first)
-3. [What ships today](#what-ships-today)
-4. [Quick start](#quick-start)
-5. [Architecture at a glance](#architecture-at-a-glance)
-6. [Config reference](#config-reference)
-7. [Quick recipes](#quick-recipes)
-8. [Tech spec](#tech-spec) — the engineering deep-dive
+2. [Try it in a minute](#try-it-in-a-minute)
+3. [What you can investigate](#what-you-can-investigate)
+4. [The presets](#the-presets)
+5. [Results: cooperative vs. aggressive memes](#the-question-we-want-to-answer-first)
+6. [Results: memes that exploit their hosts](#do-memes-evolve-to-exploit-their-hosts)
+7. [Experiments to run next](#experiments-to-run-next)
+8. [Reading the screen](#reading-the-screen)
+9. [What's in the box](#whats-in-the-box), [Quick start](#quick-start), [Architecture](#architecture), [Config reference](#config-reference), [Quick recipes](#quick-recipes)
+10. [Tech spec](#tech-spec): the engineering deep-dive
 
 ---
 
@@ -28,6 +30,73 @@ Pretend culture is biology. An "idea" is not flavor text — it's an **object** 
 The interesting part is that the rules **affect the host's behavior**. Carrying *"share with allies"* makes you more likely to give energy away. Carrying *"attack low-energy outsiders"* makes you more likely to predate on weaker strangers. Conflicting rules can't quietly coexist in the same agent — when a contradictory new meme arrives, the carrier either rejects it, gets converted, or fuses the two into a hybrid child. So the world is a tug-of-war: cooperators bleed energy by sharing, predators pay attack costs and risk retaliation, and the question of which kind of agent is fittest is *not* settled in advance — the simulator settles it for us, deterministically, given a seed.
 
 We deliberately avoided giving agents natural language or LLM-generated thoughts. Memes are bounded symbolic structures — finite enums plus a few numbers — so the simulation is fast, debuggable, and reproducible to the byte. That matters: if you want to take conclusions out of this, you need to be able to re-run an experiment and get the same answer.
+
+---
+
+## Try it in a minute
+
+In a browser (the simulation runs on your machine, in the page):
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install trunk --version 0.21.14 --locked
+scripts/web.sh          # open http://127.0.0.1:8765
+```
+
+In a terminal:
+
+```sh
+cargo run --release -p meme-garden-cli -- run --preset cooperation-vs-selfish-low --seed 3
+```
+
+Press `?` for an explanation of what you are looking at, `tab` or click to follow one agent, and `space` to pause. [Reading the screen](#reading-the-screen) explains every panel.
+
+---
+
+## What you can investigate
+
+Meme Garden is a laboratory for one family of questions: **when an idea changes how its carrier behaves, what decides whether that idea spreads?** An idea can win because it helps its host survive and have children, because it jumps between neighbors well, because it is cheap to carry, or by luck. The simulator lets you separate those causes.
+
+You have three kinds of tools.
+
+**Levers you can turn.** Every one is a config key, and `meme-garden sweep --set section.key=value` changes it for a whole experiment.
+
+| Lever | Keys | What it changes |
+|---|---|---|
+| Scarcity | `scarcity.level`, `food.*` | How hard it is to stay alive |
+| Who starts with which idea | `[[memes.seed]]` | Which memes compete, and how common each is at the start |
+| How ideas travel | `transmission.base_rate`, `social_copying_bias_*`, `prestige_boost` | How easily neighbors copy each other |
+| Strain competition | `transmission.superinfection` | Whether a new variant of a meme can replace an old one in the same head |
+| How ideas change | `mutation.*` | How often and how much memes mutate, including their contagiousness and mutation rate |
+| What ideas cost | `cognition.contagion_cost`, starter `cognitive_cost` | How much energy carrying a meme drains |
+| The payoff of each behavior | `sharing.*`, `attack.*` | Whether sharing creates value, and how risky attacking is |
+| Space | `world.width`, `world.height`, `agents.count` | How crowded the world is, which controls who meets whom |
+
+**Controls that remove one cause at a time.** `sweep` runs the same experiment under ablations. `placebo` keeps memes spreading but strips their behavior, `equal-cost` gives every meme the same upkeep, and `vertical-only` lets memes pass only from parent to child. The difference between two columns is the effect of the cause you removed. `placebo+equal-cost` is the null model, where the label alone should decide nothing.
+
+**Measurements.** Every run records each meme's acquisition channel (caught from a neighbor or inherited from a parent), its contagiousness over time, hybrids, and every share, attack, birth, death, and mutation. `sweep` turns many seeds into win-rates with 95% intervals. `analyze` summarizes one run. `events.jsonl` holds everything for your own analysis.
+
+One rule matters more than the rest. **A single run is one draw.** Use the TUI to understand what happens and `sweep` over many seeds to claim why.
+
+---
+
+## The presets
+
+A preset is a ready-made experiment in `configs/presets/`. `meme-garden list-presets` lists them, and `--preset <name>` runs one in any command.
+
+| Preset | The question it asks | What differs from the others | Horizon |
+|---|---|---|---|
+| `cooperation-vs-selfish-low` | Can a cooperative meme beat an aggressive one when food is plentiful? | Food at 100% | 1000 ticks |
+| `cooperation-vs-selfish-mid` | Same question, food halved | Food at 50% | 1000 ticks |
+| `cooperation-vs-selfish-high` | Same question, near famine | Food at 20% | 1000 ticks |
+| `parasitic-memes` | Do memes evolve to spread at their hosts' expense? | Strains compete (`superinfection = 0.5`), contagiousness mutates faster (`rate_scale = 6`, `transmissibility_jitter_max = 0.10`) | 4000 ticks |
+| `configs/default.toml` | Does one cooperative meme spread on its own? | Only `share_with_allies` is seeded, on 10% of agents; food is scarcer than `low` | 1000 ticks |
+
+**The three `cooperation-vs-selfish` presets** are identical except for one line, `scarcity.level`. Each seeds 30% of agents with *"when an ally is next to it, share energy with an ally"* and 30% with *"when a stranger is next to it, attack a stranger"*. The other 40% start empty. Sharing is positive-sum (the recipient gets 1.5 times what the donor gives), and a victim hits back half the time. Watch the chart and the "most common memes" panel. To measure, run `meme-garden sweep --preset cooperation-vs-selfish-low --seeds 200` and compare `equal-cost` with `placebo+equal-cost`.
+
+**`parasitic-memes`** starts like `low` but lets a new variant of a meme displace the one an agent already carries (so more contagious variants get more chances to take over), and makes contagiousness mutate fast enough to evolve within a run. Each meme drains its carrier by `contagion_cost × transmissibility` per tick. Watch the "contagious" number in the memes panel climb over a few thousand ticks (press `+` to speed up). To measure, run `scripts/parasite-sweep.sh`, which compares contagion costs with and without horizontal channels.
+
+**`default.toml`** is the plain baseline that `run` and `headless` use without `--preset`. Use it to see whether a single meme invades a population, or as a starting point for your own config.
 
 ---
 
@@ -89,7 +158,28 @@ The full per-tick event stream for any run is in `runs/<id>/events.jsonl` for an
 
 ---
 
-## What ships today
+## Experiments to run next
+
+None of these have been measured yet. Each one names the question, how to set it up today, and what would tell you the answer. Most need only config changes; the last column says when a small code change comes first.
+
+| Question | Setup | What to look at | Code needed |
+|---|---|---|---|
+| **Invasion.** Can a rare cooperative meme take over an aggressive population, and the other way around? | Seed `share_with_allies` at 0.02 and `attack_low_energy_outsiders` at 0.5, then swap | Win-rate and final prevalence of the rare side in `sweep` | No |
+| **How much copying cooperation tolerates.** At what transmission rate does cooperation's edge vanish? | `sweep --set transmission.base_rate=X` for X from 0.1 to 0.9, with `equal-cost` | Cooperative share against X; does it fall as copying gets easier? | No |
+| **Crowding.** Does a denser world help clusters of cooperators? | `--set world.width=30 --set world.height=15` against `120` and `60` | Win-rate and the prevalence gap | No |
+| **Mind space.** What happens when an agent can hold only one idea? | `--set cognition.inventory_cap=1` | Conflicts, forgotten memes, and who wins | No |
+| **Mutation rate evolution.** Do memes evolve to copy themselves faithfully, or to mutate more? | `parasitic-memes` with `--set mutation.rate_jitter_max=0.01` | The `mutation rate` column in `sweep` over 8000 ticks | No |
+| **Prestige.** Does copying successful agents favor cooperation? | Add `copy_high_energy` to the seeds and raise `transmission.prestige_boost` | Win-rate and how many carriers caught their meme from a neighbor | No |
+| **Punishment.** Does `punish_non_sharers` (*"when it sees a well-fed agent, attack a stranger"*) protect cooperators? | Seed `punish_non_sharers` next to the cooperative and aggressive memes | Cooperative share against the same run without the punisher | Partly. `sweep` only scores cooperative against aggressive; scoring other kinds needs a `--compare` option |
+| **Pointless memes that take over.** In 5 of 6 seeds of `cooperation-vs-selfish-low` checked at tick 1000, the most common meme was a mutant with no cooperative or aggressive effect, such as *"when a stranger is next to it, trust a stranger less"* or *"move toward an ally"*, carried by 93% to 100% of agents. Why do memes with no clear payoff sweep the population? One guess is that only cooperative and aggressive memes conflict, so every agent can accept any other kind | Run with `--set mutation.rate_scale=0` to confirm they come from mutation; then add a conflict between more kinds in `meme::conflicts` | How often a non-starter meme passes 90% prevalence; `sweep` would need to report it | Yes, a new `sweep` column, and possibly new conflict rules |
+| **Cultural immunity.** Does *"ignore memes from strangers"* spread because it shields its carriers' other memes? It shows up as a mutant (93% of agents in seed 4 at tick 1000) | Needs a starter for that meme, seeded at 5% | Its prevalence, and whether other memes stop spreading | Yes, a new starter in `starters.rs` |
+| **Kin versus culture.** Does sharing with family beat sharing with people who think like you? | Needs a `share_with_kin` starter (target `Kin`), seeded against `share_with_allies` | Win-rate between the two | Yes, a new starter, plus `--compare` in `sweep` |
+
+When one of these produces a result, it deserves its own preset with a one-line description, an entry in the table above, and a regeneration script in `scripts/`, as `parasitic-memes` has.
+
+---
+
+## What's in the box
 
 The simulator runs the full life-cycle described above and writes everything to disk:
 
@@ -132,17 +222,7 @@ cargo run --release -p meme-garden-cli -- sweep \
   --preset parasitic-memes --set cognition.contagion_cost=0.2
 ```
 
-### In the browser
-
-The same screen runs in a browser, compiled to WebAssembly. The simulation runs on your machine and no server does any work.
-
-```sh
-rustup target add wasm32-unknown-unknown
-cargo install trunk --version 0.21.14 --locked   # newer trunk needs Rust 1.96.1+
-scripts/web.sh                                    # then open http://127.0.0.1:8765
-```
-
-It has the same keys as the terminal, plus three more: click an agent to inspect it, `p` cycles through the presets, and `r` restarts with the next seed.
+The browser version is in [Try it in a minute](#try-it-in-a-minute).
 
 ## Reading the screen
 
@@ -562,12 +642,12 @@ cargo test --workspace
 
 ## What's next
 
-Tracked in [`specs/001-meme-garden-mvp/tasks.md`](specs/001-meme-garden-mvp/tasks.md) and `## Open follow-ups` of `research.md`:
+Research questions live in [Experiments to run next](#experiments-to-run-next). Engineering work is tracked in [`specs/001-meme-garden-mvp/tasks.md`](specs/001-meme-garden-mvp/tasks.md) and `## Open follow-ups` of `research.md`:
 
 - LLM-backed implementations of the three AI seams (in a future `meme-garden-ai` crate; `meme-garden-core` stays HTTP-free).
 - A lineage-tree visualization pane in the TUI.
 - A `replay` subcommand that re-renders a finished run from `events.jsonl` without re-running the simulator.
-- Mutation of `mutation_rate` itself, and intervals on the transmissibility means in `sweep`.
+- A `--compare kindA,kindB` option for `sweep`, so experiments can score kinds other than cooperative and aggressive (see [Experiments to run next](#experiments-to-run-next)).
 - Connected-component cultural clusters (currently Jaccard threshold-based).
 - Property-based fuzzing of the mutation operator (`proptest`).
 - Removing the legacy-config adapter in `config.rs` (deferred from MVP polish; see `tasks.md::T080`).
