@@ -962,6 +962,7 @@ impl Simulation {
         let mut horizontal_by_kind = [0u32; 7];
         let mut transmissibility_sum = [0.0f32; 7];
         let mut memes_by_kind = [0u32; 7];
+        let mut mutation_rate_sum = 0.0f32;
         let mut meme_count = 0u32;
         let mut any_meme_carrier = false;
         // Hybrids = memes with a recombinant ancestor. Tracked independently of
@@ -987,6 +988,7 @@ impl Simulation {
                 meme_count += 1;
                 let idx = m.kind.idx();
                 transmissibility_sum[idx] += m.transmissibility;
+                mutation_rate_sum += m.mutation_rate;
                 memes_by_kind[idx] += 1;
                 if !seen[idx] {
                     seen[idx] = true;
@@ -1070,6 +1072,7 @@ impl Simulation {
             mean_transmissibility_by_kind: crate::metrics::PerKind::from_array(
                 mean_transmissibility,
             ),
+            mean_mutation_rate: mutation_rate_sum / meme_count.max(1) as f32,
             hybrid_prevalence,
             hybrid_cooperative_fraction,
             diversity_shannon: diversity,
@@ -1271,6 +1274,7 @@ mod tests {
                 enum_swap_probability: 0.2,
                 transmissibility_jitter_max: 0.0,
                 rate_scale: 1.0,
+                rate_jitter_max: 0.0,
             },
             conflict: ConflictConfig {
                 recombine_share: 0.20,

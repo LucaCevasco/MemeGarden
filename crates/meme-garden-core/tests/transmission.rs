@@ -44,6 +44,7 @@ fn single_starter_cfg(starter: &str) -> SimConfig {
             enum_swap_probability: 0.0,
             transmissibility_jitter_max: 0.0,
             rate_scale: 1.0,
+            rate_jitter_max: 0.0,
         },
         conflict: ConflictConfig {
             recombine_share: 0.20,

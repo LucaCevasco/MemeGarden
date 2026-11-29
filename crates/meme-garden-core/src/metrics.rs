@@ -82,6 +82,8 @@ pub struct Metrics {
     pub horizontal_fraction_by_kind: PerKind,
     /// Mean `transmissibility` of living memes of each kind (0 when absent).
     pub mean_transmissibility_by_kind: PerKind,
+    /// Mean per-copy `mutation_rate` over all living memes (0 when none).
+    pub mean_mutation_rate: f32,
     /// Fraction of living agents carrying at least one meme with a recombinant
     /// ancestor. Hybrids are classified into coop/aggressive by behavior, so this
     /// is the only signal that surfaces "how much of the population runs on fused
@@ -103,7 +105,7 @@ pub struct Metrics {
 
 impl Metrics {
     pub fn csv_header() -> &'static str {
-        "tick,alive,food_count,meme_count,prevalence_cooperative,prevalence_defensive,prevalence_imitative,prevalence_aggressive,prevalence_punitive,prevalence_conformist,prevalence_mutant,horizontal_cooperative,horizontal_defensive,horizontal_imitative,horizontal_aggressive,horizontal_punitive,horizontal_conformist,horizontal_mutant,transmissibility_cooperative,transmissibility_defensive,transmissibility_imitative,transmissibility_aggressive,transmissibility_punitive,transmissibility_conformist,transmissibility_mutant,hybrid_prevalence,hybrid_cooperative_fraction,diversity_shannon,dominance_top1,mean_energy,mean_age,transmissions,mutations,births,deaths"
+        "tick,alive,food_count,meme_count,prevalence_cooperative,prevalence_defensive,prevalence_imitative,prevalence_aggressive,prevalence_punitive,prevalence_conformist,prevalence_mutant,horizontal_cooperative,horizontal_defensive,horizontal_imitative,horizontal_aggressive,horizontal_punitive,horizontal_conformist,horizontal_mutant,transmissibility_cooperative,transmissibility_defensive,transmissibility_imitative,transmissibility_aggressive,transmissibility_punitive,transmissibility_conformist,transmissibility_mutant,mean_mutation_rate,hybrid_prevalence,hybrid_cooperative_fraction,diversity_shannon,dominance_top1,mean_energy,mean_age,transmissions,mutations,births,deaths"
     }
 
     pub fn to_csv_row(&self) -> String {
@@ -111,7 +113,7 @@ impl Metrics {
         let h = self.horizontal_fraction_by_kind.as_array();
         let t = self.mean_transmissibility_by_kind.as_array();
         format!(
-            "{},{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{},{},{},{}",
+            "{},{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{},{},{},{}",
             self.tick,
             self.alive,
             self.food_count,
@@ -137,6 +139,7 @@ impl Metrics {
             t[4],
             t[5],
             t[6],
+            self.mean_mutation_rate,
             self.hybrid_prevalence,
             self.hybrid_cooperative_fraction,
             self.diversity_shannon,
@@ -193,6 +196,7 @@ pub enum MutatedField {
     Effect,
     Strength,
     Transmissibility,
+    MutationRate,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -340,6 +344,7 @@ mod tests {
             meme_prevalence_by_kind: PerKind::from_array([0.0; 7]),
             horizontal_fraction_by_kind: PerKind::from_array([0.0; 7]),
             mean_transmissibility_by_kind: PerKind::from_array([0.0; 7]),
+            mean_mutation_rate: 0.0,
             hybrid_prevalence: 0.0,
             hybrid_cooperative_fraction: 0.0,
             diversity_shannon: 0.0,

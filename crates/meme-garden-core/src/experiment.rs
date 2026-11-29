@@ -104,6 +104,7 @@ pub struct SeedOutcome {
     pub aggressive_horizontal: f32,
     pub cooperative_transmissibility: f32,
     pub aggressive_transmissibility: f32,
+    pub mean_mutation_rate: f32,
 }
 
 pub fn run_seed(cfg: &SimConfig, seed: u64, horizon: u32, ablation: Ablation) -> SeedOutcome {
@@ -139,6 +140,45 @@ pub fn run_seed(cfg: &SimConfig, seed: u64, horizon: u32, ablation: Ablation) ->
         aggressive_horizontal: last.horizontal_fraction_by_kind.aggressive,
         cooperative_transmissibility: last.mean_transmissibility_by_kind.cooperative,
         aggressive_transmissibility: last.mean_transmissibility_by_kind.aggressive,
+        mean_mutation_rate: last.mean_mutation_rate,
+    }
+}
+
+/// A sample mean with the half-width of its 95% normal interval.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MeanCi {
+    pub mean: f32,
+    pub half_width: f32,
+    pub n: u32,
+}
+
+impl MeanCi {
+    pub fn of(values: &[f32]) -> Self {
+        let n = values.len();
+        if n == 0 {
+            return Self::default();
+        }
+        let mean = values.iter().sum::<f32>() / n as f32;
+        let var = if n > 1 {
+            values.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / (n - 1) as f32
+        } else {
+            0.0
+        };
+        Self {
+            mean,
+            half_width: 1.96 * (var / n as f32).sqrt(),
+            n: n as u32,
+        }
+    }
+}
+
+impl std::fmt::Display for MeanCi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.n == 0 {
+            write!(f, "n/a")
+        } else {
+            write!(f, "{:.3}±{:.3}", self.mean, self.half_width)
+        }
     }
 }
 
@@ -157,8 +197,10 @@ pub struct Ensemble {
     pub cooperative_horizontal: f32,
     pub aggressive_horizontal: f32,
     /// Mean transmissibility of each side's memes, same seeds as above.
-    pub cooperative_transmissibility: f32,
-    pub aggressive_transmissibility: f32,
+    pub cooperative_transmissibility: MeanCi,
+    pub aggressive_transmissibility: MeanCi,
+    /// Mean per-copy mutation rate of all memes, over seeds that still have memes.
+    pub mutation_rate: MeanCi,
 }
 
 impl Ensemble {
@@ -169,18 +211,20 @@ impl Ensemble {
         };
         let mut gap_sum = 0.0;
         let mut alive_sum = 0u64;
-        let (mut ch, mut ct, mut cn) = (0.0, 0.0, 0u32);
-        let (mut ah, mut at, mut an) = (0.0, 0.0, 0u32);
+        let (mut ch, mut ct) = (Vec::new(), Vec::new());
+        let (mut ah, mut at) = (Vec::new(), Vec::new());
+        let mut rates = Vec::new();
         for o in outcomes {
             if o.alive > 0 && o.cooperative > 0.0 {
-                ch += o.cooperative_horizontal;
-                ct += o.cooperative_transmissibility;
-                cn += 1;
+                ch.push(o.cooperative_horizontal);
+                ct.push(o.cooperative_transmissibility);
             }
             if o.alive > 0 && o.aggressive > 0.0 {
-                ah += o.aggressive_horizontal;
-                at += o.aggressive_transmissibility;
-                an += 1;
+                ah.push(o.aggressive_horizontal);
+                at.push(o.aggressive_transmissibility);
+            }
+            if o.mean_mutation_rate > 0.0 {
+                rates.push(o.mean_mutation_rate);
             }
             alive_sum += o.alive as u64;
             match o.winner {
@@ -199,10 +243,11 @@ impl Ensemble {
         } else {
             alive_sum as f32 / e.n as f32
         };
-        e.cooperative_horizontal = ch / cn.max(1) as f32;
-        e.aggressive_horizontal = ah / an.max(1) as f32;
-        e.cooperative_transmissibility = ct / cn.max(1) as f32;
-        e.aggressive_transmissibility = at / an.max(1) as f32;
+        e.cooperative_horizontal = MeanCi::of(&ch).mean;
+        e.aggressive_horizontal = MeanCi::of(&ah).mean;
+        e.cooperative_transmissibility = MeanCi::of(&ct);
+        e.aggressive_transmissibility = MeanCi::of(&at);
+        e.mutation_rate = MeanCi::of(&rates);
         e.mean_gap = if survived == 0 {
             0.0
         } else {
@@ -242,6 +287,15 @@ mod tests {
             assert_eq!(Ablation::parse(s).unwrap().label(), s);
         }
         assert!(Ablation::parse("bogus").is_err());
+    }
+
+    #[test]
+    fn mean_ci_matches_hand_computed_values() {
+        let ci = MeanCi::of(&[1.0, 2.0, 3.0, 4.0]);
+        assert!((ci.mean - 2.5).abs() < 1e-6);
+        // sd = sqrt(5/3), half = 1.96 * sd / 2
+        assert!((ci.half_width - 1.96 * (5.0f32 / 3.0).sqrt() / 2.0).abs() < 1e-5);
+        assert_eq!(MeanCi::of(&[]).to_string(), "n/a");
     }
 
     #[test]

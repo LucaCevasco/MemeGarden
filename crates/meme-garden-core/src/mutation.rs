@@ -1,8 +1,8 @@
 //! Bounded mutation + recombination of memes.
 //!
-//! Mutation operates on `trigger`, `target`, `effect`, `strength`, and
-//! `transmissibility`, each bounded by `MutationConfig`. `mutation_rate` and
-//! `cognitive_cost` stay fixed. A meme's `kind`
+//! Mutation operates on `trigger`, `target`, `effect`, `strength`,
+//! `transmissibility`, and `mutation_rate`, each bounded by `MutationConfig`.
+//! `cognitive_cost` stays fixed. A meme's `kind`
 //! tracks its *behavior*: when a mutation swaps the `effect` field, or when two
 //! parents recombine, the resulting kind is re-derived from the effect via
 //! `MemeKind::from_effect`. This keeps the cooperative/aggressive split honest
@@ -30,7 +30,7 @@ pub fn mutate_in_place(meme: &mut Meme, rng: &mut SimRng, cfg: &MutationConfig) 
 
     // Pick exactly one field deterministically; this keeps the search space
     // sane and makes the resulting Event::Mutation cleanly attributable.
-    let pick = rng.gen_range_usize(0, 5);
+    let pick = rng.gen_range_usize(0, 6);
     let mut changed = false;
     let mut field = None;
 
@@ -57,6 +57,18 @@ pub fn mutate_in_place(meme: &mut Meme, rng: &mut SimRng, cfg: &MutationConfig) 
                 meme.effect = new;
                 changed = true;
                 field = Some(MutatedField::Effect);
+            }
+        }
+        4 => {
+            let max = cfg.rate_jitter_max;
+            if max > 0.0 {
+                let u = (rng.gen_u32() as f32 / u32::MAX as f32) * 2.0 - 1.0;
+                let before = meme.mutation_rate;
+                meme.mutation_rate = (before + u * max).clamp(0.0, 1.0);
+                if (meme.mutation_rate - before).abs() > f32::EPSILON {
+                    changed = true;
+                    field = Some(MutatedField::MutationRate);
+                }
             }
         }
         3 => {
@@ -194,6 +206,7 @@ mod tests {
             enum_swap_probability: swap,
             transmissibility_jitter_max: 0.0,
             rate_scale: 1.0,
+            rate_jitter_max: 0.0,
         }
     }
 
@@ -238,5 +251,25 @@ mod tests {
         };
         assert!(!run(0.0));
         assert!(run(0.3));
+    }
+
+    #[test]
+    fn mutation_rate_evolves_only_when_enabled_and_stays_bounded() {
+        let run = |jitter: f32| {
+            let mut rng = SimRng::from_seed(4);
+            let mut m = starters::avoid_strangers();
+            let mut cfg = cfg(0.0, 0.0);
+            cfg.rate_jitter_max = jitter;
+            let start = m.mutation_rate;
+            let mut moved = false;
+            for _ in 0..500 {
+                mutate_in_place(&mut m, &mut rng, &cfg);
+                assert!((0.0..=1.0).contains(&m.mutation_rate));
+                moved |= m.mutation_rate != start;
+            }
+            moved
+        };
+        assert!(!run(0.0));
+        assert!(run(0.05));
     }
 }

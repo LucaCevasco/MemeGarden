@@ -270,9 +270,9 @@ fn sweep(
         seeds.last().copied().unwrap_or(0)
     );
     println!(
-        "| ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | coop trans | aggr trans | mean alive |"
+        "| ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | coop trans | aggr trans | mutation rate | mean alive |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for ablation in ablations {
         let chunk = seeds.len().div_ceil(workers).max(1);
         let outcomes: Vec<_> = std::thread::scope(|s| {
@@ -295,7 +295,7 @@ fn sweep(
         let e = Ensemble::from_outcomes(&outcomes);
         let (p, lo, hi) = e.cooperative_share();
         println!(
-            "| {} | {} | {} | {} | {} | {:.2} [{:.2}, {:.2}] | {:+.3} | {:.2} | {:.2} | {:.2} | {:.2} | {:.1} |",
+            "| {} | {} | {} | {} | {} | {:.2} [{:.2}, {:.2}] | {:+.3} | {:.2} | {:.2} | {} | {} | {} | {:.1} |",
             ablation.label(),
             e.cooperative,
             e.aggressive,
@@ -309,6 +309,7 @@ fn sweep(
             e.aggressive_horizontal,
             e.cooperative_transmissibility,
             e.aggressive_transmissibility,
+            e.mutation_rate,
             e.mean_alive
         );
     }

@@ -193,6 +193,7 @@ impl Meme {
             && self.effect == other.effect
             && self.strength == other.strength
             && self.transmissibility == other.transmissibility
+            && self.mutation_rate == other.mutation_rate
     }
 }
 
