@@ -5,9 +5,11 @@ This file orients Claude Code (and any compatible agent) before it edits code he
 ## Snapshot
 
 - Rust workspace, edition 2021, stable toolchain (`rust-toolchain.toml`).
-- Two crates:
-  - `crates/meme-garden-core` — pure simulation engine, no I/O beyond config parsing.
-  - `crates/meme-garden-cli` — `clap` CLI with a `ratatui` TUI and a headless CSV runner.
+- Four crates:
+  - `crates/meme-garden-core`: pure simulation engine, no I/O beyond config parsing. It must keep compiling to `wasm32-unknown-unknown`.
+  - `crates/meme-garden-ui`: the screen (App state, input, ratatui drawing) with no terminal, clock, or I/O.
+  - `crates/meme-garden-cli`: `clap` CLI; drives meme-garden-ui with crossterm and runs headless jobs.
+  - `crates/meme-garden-web`: drives meme-garden-ui in a browser with ratzilla (built by `trunk`, see `scripts/web.sh`).
 - Every meme field drives behavior (trigger, target, effect, strength), memes record how they were acquired (`Channel`), and transmissibility can evolve against `cognition.contagion_cost`.
 - Outcome claims come from `meme-garden sweep`, which runs seed ensembles under ablations (`placebo`, `equal-cost`, `vertical-only`) with 95% Wilson intervals. `experiment.rs` owns that logic.
 
@@ -19,6 +21,8 @@ cargo test --workspace
 cargo run -p meme-garden-cli -- run --seed 42
 cargo run -p meme-garden-cli -- headless --seed 42 --ticks 500
 cargo run --release -p meme-garden-cli -- sweep --preset cooperation-vs-selfish-low --seeds 100
+cargo check -p meme-garden-core --target wasm32-unknown-unknown   # core stays wasm-safe
+scripts/web.sh                   # browser version on http://127.0.0.1:8765
 scripts/sweep-matrix.sh 100      # every preset under the ablation matrix
 scripts/parasite-sweep.sh 100    # contagion cost vs. evolved transmissibility
 ```
@@ -51,7 +55,7 @@ for the share to mean anything).
 - **AI providers** plug in behind `core::ai::MemeNamer` / `core::ai::ExperimentDesigner`
   / `core::ai::RunAnalyst`. Real LLM providers ship in a new crate
   (`meme-garden-ai`); `meme-garden-core` stays HTTP-free.
-- **Visualization** lives in `meme-garden-cli/src/tui.rs`. A meme-prevalence
+- **Visualization** lives in `meme-garden-ui/src/view.rs` (drawing) and `app.rs` (state and input). Both the terminal and the browser use it, so change the screen there, never in a host crate. A meme-prevalence
   side pane is already wired; the next pane (lineage tree) is a
   `Layout::vertical` split on the right sidebar.
 - **Run artifacts** are written to `runs/<YYYYMMDD-HHMMSS>-<short-name>/`

@@ -10,3 +10,5 @@ Cargo.lock.bak
 .claude/
 /runs/*
 !/runs/.gitkeep
+# trunk build output
+crates/meme-garden-web/dist/

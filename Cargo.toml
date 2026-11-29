@@ -4,6 +4,7 @@ members = [
     "crates/meme-garden-core",
     "crates/meme-garden-ui",
     "crates/meme-garden-cli",
+    "crates/meme-garden-web",
 ]
 
 [workspace.package]
