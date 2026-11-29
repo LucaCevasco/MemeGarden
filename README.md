@@ -57,7 +57,7 @@ The full tables, with ties, collapses, prevalence gaps, acquisition channels, an
 
 What the controls say:
 
-- **Cooperative behavior has no robust effect on who wins.** With equal costs, cooperation sits 9 points over the null model in `low` and 3 in `mid`, with overlapping intervals. A run that only drew random numbers in a different order gave +6 and −6. An effect that changes sign when only the random stream changes is not an effect at this sample size.
+- **Cooperative behavior shows no effect we can tell apart from noise.** With equal costs, cooperation sits 9 points over the null model in `low` and 3 in `mid`, with overlapping intervals. A build that only drew random numbers in a different order gave +6 and −6 (`docs/results/sweep-matrix.md` at commit `8706fbd`). A small edge may exist, but 200 seeds can't establish it.
 - **The cooperative edge in the presets is price.** Memes that do nothing still favor cooperation (0.60 in `low`) because the cooperative starter costs 0.02 energy per tick and the aggressive one 0.03. Equalizing costs removes up to 10 points.
 - **Horizontal copying doesn't change that picture.** With inheritance only and equal costs, the shares stay in the same range (0.59 and 0.56).
 - **Under high scarcity, the question stops being about memes.** 123 to 160 of 200 populations die out under every ablation, and the survivors are one or two agents, so those shares are noise.
@@ -68,7 +68,7 @@ An earlier version of this README reported 11/16, 8/16, and 1/16 from 16 seeds. 
 
 The design doc calls one category the most interesting: a meme that hurts its host but spreads well. The `parasitic-memes` preset makes that category reachable. Transmissibility mutates, `cognition.contagion_cost` charges the host for it, and `transmission.superinfection` lets a different strain of a carried kind displace the resident one, so a more contagious strain gets more chances to take over. `scripts/parasite-sweep.sh` sweeps the contagion cost over 100 seeds at horizon 8000:
 
-| Contagion cost | Transmissibility, all channels (starts at 0.45) | Mean alive, all channels | Mean alive, vertical only | Seeds where memes died out, vertical only |
+| Contagion cost | Transmissibility, all channels (starts at 0.45) | Mean alive, all channels | Mean alive, vertical only | Ties, vertical only (both memes usually extinct) |
 |---|---|---|---|---|
 | 0.00 | 0.74 ± 0.03 | 88 | 121 | 79 |
 | 0.01 | 0.71 ± 0.03 | 77 | 122 | 86 |
@@ -76,9 +76,9 @@ The design doc calls one category the most interesting: a meme that hurts its ho
 | 0.05 | 0.61 ± 0.03 | 58 | 121 | 99 |
 | 0.20 | 0.48 ± 0.03 | 11 (36 of 100 collapsed) | 121 | 100 |
 
-Transmissibility is the mean over cooperative and aggressive memes, which agree within their intervals. With inheritance only it stays at 0.43 to 0.47 in the few seeds where memes survive.
+Transmissibility is the mean over cooperative and aggressive memes, which agree within their intervals. With inheritance only it stays at 0.43 to 0.47 in the few seeds where memes survive (21, 14, 8, and 1 seeds as the cost rises, none at 0.20).
 
-- **Memes evolve to be more contagious even when their hosts pay for it.** Transmissibility climbs from 0.45 to 0.74 when contagion is free and still reaches 0.61 at a cost of 0.05 per unit. At cost 0 the vertical-only runs act as a drift control: transmissibility can't help a meme spread there, and it doesn't move. Mutation is rarer in those runs, since copies happen only at birth.
+- **Memes evolve to be more contagious even when their hosts pay for it.** An earlier 4000-tick run showed this only at zero cost; over 8000 ticks it holds up to a cost of 0.05. Transmissibility climbs from 0.45 to 0.74 when contagion is free and still reaches 0.61 at a cost of 0.05 per unit. At cost 0 the vertical-only runs act as a drift control: transmissibility can't help a meme spread there, and it doesn't move. Mutation is rarer in those runs, since copies happen only at birth.
 - **The hosts pay.** As the cost rises, the population falls from 88 to 58, while populations without horizontal channels stay at about 121 because their costly memes die out. At a cost of 0.20 contagiousness stops evolving, but the memes still persist by contagion and 36 of 100 populations collapse.
 - **That is the selfish-meme pattern.** A replicator gets better at spreading at its carriers' expense, and survives only because it spreads. Part of the population loss is the direct drain of carrying memes, and that drain grows as transmissibility evolves upward.
 - **Caveats.** The preset sets `mutation.rate_scale = 6` so enough copies mutate in 8000 ticks, and `superinfection = 0.5` so strains compete. Without superinfection, transmissibility barely moves (see the decision trail).
