@@ -1,35 +1,82 @@
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use meme_garden_core::{Metrics, Simulation};
+use meme_garden_core::meme::Channel;
+use meme_garden_core::metrics::DeathCause;
+use meme_garden_core::{
+    Action, AgentId, Direction, Event, ExtinctionScope, Meme, MemeId, Metrics, MutatedField,
+    Position, Simulation,
+};
 
-/// Soft cap on retained metrics for the sparkline pane. History is trimmed back
-/// to this length once it grows past 2× (amortizes the `drain` shifts).
+/// Soft cap on retained metrics for the chart. History is trimmed back to this
+/// length once it grows past 2× (amortizes the `drain` shifts).
 const HISTORY_RING_CAP: usize = 2048;
+const FEED_CAP: usize = 400;
+
+/// One event rewritten as a sentence for the activity feed.
+#[derive(Debug, Clone)]
+pub struct FeedLine {
+    pub tick: u64,
+    pub text: String,
+    pub who: Vec<AgentId>,
+}
+
+/// What happened during the most recent tick, counted from its events.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Activity {
+    pub shares: u32,
+    pub attacks: u32,
+    pub transmissions: u32,
+    pub imitations: u32,
+    pub mutations: u32,
+    pub births: u32,
+    pub deaths: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    Memes,
+    Agent,
+}
 
 pub struct App {
     pub sim: Simulation,
     pub history: Vec<Metrics>,
+    pub feed: VecDeque<FeedLine>,
+    pub activity: Activity,
     pub paused: bool,
     pub tps: f32,
     pub should_quit: bool,
+    pub show_help: bool,
+    pub panel: Panel,
+    pub selected: Option<AgentId>,
+    pub cursor: Position,
+    /// How the selected agent died, kept so the inspector can say so.
+    pub obituary: Option<String>,
     last_tick_at: Instant,
 }
 
 impl App {
     pub fn new(sim: Simulation, tps: f32) -> Self {
+        let cursor = Position::new(sim.grid.width as i32 / 2, sim.grid.height as i32 / 2);
         Self {
             sim,
             history: Vec::new(),
+            feed: VecDeque::new(),
+            activity: Activity::default(),
             paused: false,
             tps: tps.max(0.1),
             should_quit: false,
+            show_help: false,
+            panel: Panel::Memes,
+            selected: None,
+            cursor,
+            obituary: None,
             last_tick_at: Instant::now(),
         }
     }
 
     /// Advance the simulation as many ticks as the configured rate dictates.
-    /// Drained events are discarded — the TUI does not write run artifacts; the
-    /// CLI runner does.
     pub fn maybe_tick(&mut self) {
         if self.paused {
             self.last_tick_at = Instant::now();
@@ -46,15 +93,25 @@ impl App {
         self.step_once();
     }
 
-    /// Advance one tick, discard its events (the TUI writes no artifacts), and
-    /// record the metrics, trimming the history back to the ring cap when it
-    /// grows past 2×.
-    fn step_once(&mut self) {
+    pub fn step_once(&mut self) {
         let m = self.sim.step();
-        let _ = self.sim.events_drain();
+        let events = self.sim.events_drain();
+        self.activity = Activity::default();
+        for e in &events {
+            self.count(e);
+            if let Some(line) = self.narrate(e) {
+                self.feed.push_back(line);
+            }
+        }
+        while self.feed.len() > FEED_CAP {
+            self.feed.pop_front();
+        }
         self.history.push(m);
         if self.history.len() > HISTORY_RING_CAP * 2 {
             self.history.drain(0..self.history.len() - HISTORY_RING_CAP);
+        }
+        if let Some(a) = self.selected.and_then(|id| self.sim.agent(id)) {
+            self.cursor = a.position;
         }
     }
 
@@ -68,5 +125,260 @@ impl App {
 
     pub fn slow_down(&mut self) {
         self.tps = (self.tps / 1.5).max(0.5);
+    }
+
+    /// Select the next (or previous) living agent by id, wrapping around.
+    pub fn cycle_selection(&mut self, forward: bool) {
+        let ids: Vec<AgentId> = self.sim.agents.iter().map(|a| a.id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let next = match self.selected {
+            None if forward => ids[0],
+            None => ids[ids.len() - 1],
+            Some(cur) => {
+                let pos = ids.partition_point(|id| *id < cur);
+                if forward {
+                    let i = if ids.get(pos) == Some(&cur) {
+                        pos + 1
+                    } else {
+                        pos
+                    };
+                    ids[i % ids.len()]
+                } else {
+                    ids[(pos + ids.len() - 1) % ids.len()]
+                }
+            }
+        };
+        self.select(next);
+    }
+
+    /// Move the cursor one cell and select whoever stands there.
+    pub fn move_cursor(&mut self, dir: Direction) {
+        let (dx, dy) = dir.delta();
+        let w = self.sim.grid.width as i32;
+        let h = self.sim.grid.height as i32;
+        self.cursor = Position::new(
+            (self.cursor.x + dx).clamp(0, w - 1),
+            (self.cursor.y + dy).clamp(0, h - 1),
+        );
+        if let Some(id) = self
+            .sim
+            .agents
+            .iter()
+            .find(|a| a.position == self.cursor)
+            .map(|a| a.id)
+        {
+            self.select(id);
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+        self.obituary = None;
+        self.panel = Panel::Memes;
+    }
+
+    pub fn select_id(&mut self, id: AgentId) {
+        self.select(id);
+    }
+
+    fn select(&mut self, id: AgentId) {
+        self.selected = Some(id);
+        self.obituary = None;
+        self.panel = Panel::Agent;
+        if let Some(a) = self.sim.agent(id) {
+            self.cursor = a.position;
+        }
+    }
+
+    fn count(&mut self, e: &Event) {
+        let a = &mut self.activity;
+        match e {
+            Event::Share { .. } => a.shares += 1,
+            Event::Attack { .. } => a.attacks += 1,
+            Event::Transmission {
+                channel: Channel::Imitation,
+                ..
+            } => a.imitations += 1,
+            Event::Transmission { .. } => a.transmissions += 1,
+            Event::Mutation { .. } => a.mutations += 1,
+            Event::Birth { .. } => a.births += 1,
+            Event::Death { .. } => a.deaths += 1,
+            _ => {}
+        }
+    }
+
+    fn find_meme(&self, id: MemeId) -> Option<&Meme> {
+        self.sim
+            .agents
+            .iter()
+            .flat_map(|a| a.inventory.iter())
+            .find(|m| m.id == id)
+    }
+
+    /// "a cooperative meme", "an aggressive meme", or "a meme" if it is gone.
+    fn a_meme(&self, id: MemeId) -> String {
+        match self.find_meme(id).map(|m| m.kind.label()) {
+            Some(k) if k.starts_with(['a', 'e', 'i', 'o', 'u']) => format!("an {k} meme"),
+            Some(k) => format!("a {k} meme"),
+            None => "a meme".to_string(),
+        }
+    }
+
+    fn narrate(&mut self, e: &Event) -> Option<FeedLine> {
+        let line = |tick: u64, text: String, who: Vec<AgentId>| Some(FeedLine { tick, text, who });
+        match *e {
+            Event::Share {
+                tick,
+                from,
+                to,
+                given,
+                received,
+            } => line(
+                tick,
+                format!(
+                    "#{} shared {given:.1} energy with #{} (who got {received:.1})",
+                    from.0, to.0
+                ),
+                vec![from, to],
+            ),
+            Event::Attack {
+                tick,
+                attacker,
+                victim,
+                stolen,
+                retaliated,
+            } => line(
+                tick,
+                format!(
+                    "#{} attacked #{} and stole {stolen:.1} energy{}",
+                    attacker.0,
+                    victim.0,
+                    if retaliated { ", but got hit back" } else { "" }
+                ),
+                vec![attacker, victim],
+            ),
+            Event::Transmission {
+                tick,
+                from,
+                to,
+                meme,
+                channel,
+            } => {
+                let what = self.a_meme(meme);
+                let text = match channel {
+                    Channel::Imitation => format!("#{} copied {what} from #{}", to.0, from.0),
+                    _ => format!("#{} passed {what} to #{}", from.0, to.0),
+                };
+                line(tick, text, vec![from, to])
+            }
+            Event::Mutation {
+                tick,
+                child_meme,
+                field,
+                ..
+            } => {
+                let what = match field {
+                    MutatedField::Trigger => "when it fires",
+                    MutatedField::Target => "who it targets",
+                    MutatedField::Effect => "what it does",
+                    MutatedField::Strength => "how strongly it acts",
+                    MutatedField::Transmissibility => "how contagious it is",
+                    MutatedField::MutationRate => "how often it mutates",
+                };
+                let rule = self
+                    .find_meme(child_meme)
+                    .map_or(String::new(), |m| format!(" Now: {}", m.describe()));
+                line(tick, format!("A meme mutated {what}.{rule}"), vec![])
+            }
+            Event::Recombination {
+                tick, child_meme, ..
+            } => {
+                let rule = self
+                    .find_meme(child_meme)
+                    .map_or(String::new(), |m| format!(" New rule: {}", m.describe()));
+                line(tick, format!("Two clashing memes fused.{rule}"), vec![])
+            }
+            Event::Birth {
+                tick,
+                child,
+                ref inherited,
+                ..
+            } => {
+                let parents = self
+                    .sim
+                    .agent(child)
+                    .and_then(|a| a.parents)
+                    .map_or(String::new(), |[a, b]| format!(" to #{} and #{}", a.0, b.0));
+                let mut who = vec![child];
+                who.extend(
+                    self.sim
+                        .agent(child)
+                        .and_then(|a| a.parents)
+                        .into_iter()
+                        .flatten(),
+                );
+                line(
+                    tick,
+                    format!(
+                        "#{} was born{parents}, inheriting {} meme(s)",
+                        child.0,
+                        inherited.len()
+                    ),
+                    who,
+                )
+            }
+            Event::Death { tick, agent, cause } => {
+                let how = match cause {
+                    DeathCause::Starvation => "starved",
+                    DeathCause::Aging => "died of old age",
+                    DeathCause::Combat => "was killed in a fight",
+                };
+                if self.selected == Some(agent) {
+                    self.obituary = Some(format!("#{} {how} at tick {tick}.", agent.0));
+                }
+                line(tick, format!("#{} {how}", agent.0), vec![agent])
+            }
+            Event::MemeReplaced {
+                tick, agent, new, ..
+            } => line(
+                tick,
+                format!(
+                    "#{} replaced one of its memes with {}",
+                    agent.0,
+                    self.a_meme(new)
+                ),
+                vec![agent],
+            ),
+            Event::MemeForgotten { tick, agent, .. } => line(
+                tick,
+                format!("#{} forgot its oldest meme (memory full)", agent.0),
+                vec![agent],
+            ),
+            Event::Extinction { tick, ref scope } => {
+                let text = match scope {
+                    ExtinctionScope::Population => "Everyone has died.".to_string(),
+                    ExtinctionScope::AllMemes => "No memes are left anywhere.".to_string(),
+                    ExtinctionScope::SingleMeme { .. } => "A meme went extinct.".to_string(),
+                };
+                line(tick, text, vec![])
+            }
+            Event::Header { .. } | Event::Tick(_) | Event::ClusterSnapshot { .. } => None,
+        }
+    }
+}
+
+/// What an action looks like in a sentence, e.g. "shared energy with #12".
+pub fn describe_action(action: Action) -> String {
+    match action {
+        Action::Move(d) => format!("moved {}", format!("{d:?}").to_lowercase()),
+        Action::Eat => "ate".to_string(),
+        Action::Share(t) => format!("shared energy with #{}", t.0),
+        Action::Attack(t) => format!("attacked #{}", t.0),
+        Action::Imitate(t) => format!("tried to copy a meme from #{}", t.0),
+        Action::Signal(t, d) if d >= 0.0 => format!("decided to trust #{} more", t.0),
+        Action::Signal(t, _) => format!("decided to trust #{} less", t.0),
+        Action::Idle => "rested".to_string(),
     }
 }

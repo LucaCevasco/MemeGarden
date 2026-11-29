@@ -138,7 +138,7 @@ pub fn trigger_matches(trigger: Trigger, p: &Perception) -> bool {
     }
 }
 
-fn is_active(meme: &Meme, agent: &Agent, p: &Perception, cfg: &SimConfig) -> bool {
+pub fn is_active(meme: &Meme, agent: &Agent, p: &Perception, cfg: &SimConfig) -> bool {
     if meme.strength <= 0.0 || !trigger_matches(meme.trigger, p) {
         return false;
     }

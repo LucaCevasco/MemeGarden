@@ -328,42 +328,42 @@ impl Simulation {
     // ----- Phase implementations -----
 
     fn perception_phase(&self) -> Vec<Perception> {
-        let mut out = Vec::with_capacity(self.agents.len());
-        for a in &self.agents {
-            if !a.alive {
-                out.push(Perception::default());
-                continue;
-            }
-            let mut p = Perception {
-                agent_id: a.id,
-                position: a.position,
-                ..Default::default()
-            };
-
-            // Adjacent food cells.
-            for (dx, dy) in [(0, -1), (0, 1), (1, 0), (-1, 0)] {
-                let nx = a.position.x + dx;
-                let ny = a.position.y + dy;
-                if self.grid.has_food(nx, ny) {
-                    p.adjacent_food.push((nx, ny));
+        self.agents
+            .iter()
+            .map(|a| {
+                if a.alive {
+                    self.perceive(a)
+                } else {
+                    Perception::default()
                 }
+            })
+            .collect()
+    }
+
+    /// What `id` sees right now, as the policy phase would see it.
+    pub fn perception_of(&self, id: AgentId) -> Option<Perception> {
+        self.agent(id).map(|a| self.perceive(a))
+    }
+
+    fn perceive(&self, a: &Agent) -> Perception {
+        let mut p = Perception {
+            agent_id: a.id,
+            position: a.position,
+            ..Default::default()
+        };
+        for (dx, dy) in [(0, -1), (0, 1), (1, 0), (-1, 0)] {
+            let (nx, ny) = (a.position.x + dx, a.position.y + dy);
+            if self.grid.has_food(nx, ny) {
+                p.adjacent_food.push((nx, ny));
             }
-
-            for b in &self.agents {
-                if b.id != a.id && b.alive && crate::policy::in_range(a.position, b.position) {
-                    p.neighbors.push(self.neighbor_info(a, b));
-                }
-            }
-
-            p.hungry = a.energy < self.config.agents.starting_energy * 0.5;
-            p.attacked_recently = a
-                .last_attacked_tick
-                .map(|t| self.tick.saturating_sub(t) < 10)
-                .unwrap_or(false);
-
-            out.push(p);
         }
-        out
+        p.neighbors = self.neighborhood_of(a);
+        p.hungry = a.energy < self.config.agents.starting_energy * 0.5;
+        p.attacked_recently = a
+            .last_attacked_tick
+            .map(|t| self.tick.saturating_sub(t) < 10)
+            .unwrap_or(false);
+        p
     }
 
     /// Copy `source` into agent `idx` through `channel`. The copy may mutate on
@@ -426,6 +426,25 @@ impl Simulation {
             }
         }
         (copy, mutation)
+    }
+
+    /// Living neighbors of `id` within perception range, as `id` sees them.
+    pub fn neighborhood(&self, id: AgentId) -> Vec<NeighborInfo> {
+        self.agent(id)
+            .map_or_else(Vec::new, |a| self.neighborhood_of(a))
+    }
+
+    fn neighborhood_of(&self, viewer: &Agent) -> Vec<NeighborInfo> {
+        self.agents
+            .iter()
+            .filter(|b| b.id != viewer.id && b.alive)
+            .filter(|b| crate::policy::in_range(viewer.position, b.position))
+            .map(|b| self.neighbor_info(viewer, b))
+            .collect()
+    }
+
+    pub fn agent(&self, id: AgentId) -> Option<&Agent> {
+        self.id_to_index(id).map(|i| &self.agents[i])
     }
 
     fn neighbor_info(&self, viewer: &Agent, other: &Agent) -> NeighborInfo {

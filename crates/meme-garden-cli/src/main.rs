@@ -78,6 +78,28 @@ enum Cmd {
         #[arg(long = "set")]
         overrides: Vec<String>,
     },
+    /// Print one frame of the TUI as plain text after N ticks (no terminal needed).
+    #[command(group = ArgGroup::new("source").required(false).args(["config", "preset"]))]
+    Snapshot {
+        #[arg(long, default_value = "configs/default.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long)]
+        seed: Option<u64>,
+        #[arg(long, default_value_t = 200)]
+        ticks: u32,
+        /// Inspect this agent id, as if picked with tab.
+        #[arg(long)]
+        agent: Option<u32>,
+        #[arg(long, default_value_t = 130)]
+        width: u16,
+        #[arg(long, default_value_t = 46)]
+        height: u16,
+        /// Show the help overlay.
+        #[arg(long)]
+        help_overlay: bool,
+    },
     /// List shipped preset configs under configs/presets/.
     ListPresets,
     /// Re-emit metrics from a finished run into an alternative shape.
@@ -146,6 +168,29 @@ fn main() -> Result<()> {
             &ablation,
             &overrides,
         ),
+        Cmd::Snapshot {
+            config,
+            preset,
+            seed,
+            ticks,
+            agent,
+            width,
+            height,
+            help_overlay,
+        } => {
+            let (cfg, _) = resolve_config(config, preset)?;
+            cfg.validate().with_context(|| "validating config")?;
+            let mut app = app::App::new(Simulation::new(cfg, seed), 10.0);
+            for _ in 0..ticks {
+                app.step_once();
+            }
+            if let Some(id) = agent {
+                app.select_id(meme_garden_core::AgentId(id));
+            }
+            app.show_help = help_overlay;
+            println!("{}", tui::render_text(&app, width, height));
+            Ok(())
+        }
         Cmd::ListPresets => list_presets(),
         Cmd::Export { run_dir, to } => export_cmd(run_dir, to),
         Cmd::Analyze { run_dir } => analyze_cmd(run_dir),
