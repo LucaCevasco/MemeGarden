@@ -15,7 +15,8 @@ path = "src/main.rs"
 [dependencies]
 meme-garden-core = { workspace = true }
 clap = { workspace = true }
-ratatui = { workspace = true }
+ratatui = { workspace = true, features = ["crossterm"] }
+meme-garden-ui = { workspace = true }
 crossterm = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }

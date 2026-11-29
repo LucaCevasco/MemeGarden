@@ -1,12 +1,12 @@
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
 
 use meme_garden_core::meme::Channel;
 use meme_garden_core::metrics::DeathCause;
 use meme_garden_core::{
     Action, AgentId, Direction, Event, ExtinctionScope, Meme, MemeId, Metrics, MutatedField,
-    Position, Simulation,
+    Position, SimConfig, Simulation,
 };
+use ratatui::layout::Rect;
 
 /// Soft cap on retained metrics for the chart. History is trimmed back to this
 /// length once it grows past 2× (amortizes the `drain` shifts).
@@ -33,6 +33,31 @@ pub struct Activity {
     pub deaths: u32,
 }
 
+/// Keys the UI understands, independent of the terminal or browser that sent them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    Tab,
+    BackTab,
+    Esc,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// What the host can offer. The terminal can quit; the browser can switch
+/// presets, reseed, and take clicks.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Controls {
+    pub quit: bool,
+    pub restart: bool,
+    pub mouse: bool,
+}
+
+/// Stop a slow frame from queueing hundreds of ticks.
+const MAX_TICKS_PER_ADVANCE: u32 = 50;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
     Memes,
@@ -53,12 +78,18 @@ pub struct App {
     pub cursor: Position,
     /// How the selected agent died, kept so the inspector can say so.
     pub obituary: Option<String>,
-    last_tick_at: Instant,
+    pub controls: Controls,
+    /// Named configs `p` cycles through; empty when the host can't restart.
+    pub presets: Vec<(String, SimConfig)>,
+    pub preset: usize,
+    pub seed: u64,
+    owed_seconds: f32,
 }
 
 impl App {
     pub fn new(sim: Simulation, tps: f32) -> Self {
         let cursor = Position::new(sim.grid.width as i32 / 2, sim.grid.height as i32 / 2);
+        let seed = sim.config().run.seed;
         Self {
             sim,
             history: Vec::new(),
@@ -72,20 +103,112 @@ impl App {
             selected: None,
             cursor,
             obituary: None,
-            last_tick_at: Instant::now(),
+            controls: Controls::default(),
+            presets: Vec::new(),
+            preset: 0,
+            seed,
+            owed_seconds: 0.0,
         }
     }
 
-    /// Advance the simulation as many ticks as the configured rate dictates.
-    pub fn maybe_tick(&mut self) {
+    /// An app that can switch between `presets` and reseed, starting on the first.
+    pub fn with_presets(presets: Vec<(String, SimConfig)>, seed: u64, tps: f32) -> Self {
+        let first = presets.first().expect("at least one preset").1.clone();
+        let mut app = Self::new(Simulation::new(first, Some(seed)), tps);
+        app.presets = presets;
+        app.seed = seed;
+        app
+    }
+
+    pub fn preset_name(&self) -> &str {
+        self.presets
+            .get(self.preset)
+            .map_or("", |(n, _)| n.as_str())
+    }
+
+    /// Start over on preset `preset` with `seed`, keeping speed and controls.
+    pub fn restart(&mut self, preset: usize, seed: u64) {
+        let Some((_, cfg)) = self.presets.get(preset) else {
+            return;
+        };
+        let fresh = Self::new(Simulation::new(cfg.clone(), Some(seed)), self.tps);
+        let (presets, controls, paused) = (
+            std::mem::take(&mut self.presets),
+            self.controls,
+            self.paused,
+        );
+        *self = fresh;
+        self.presets = presets;
+        self.controls = controls;
+        self.paused = paused;
+        self.preset = preset;
+        self.seed = seed;
+    }
+
+    /// Account for `seconds` of wall time and run the ticks they pay for at the
+    /// current speed. The host owns the clock.
+    pub fn advance(&mut self, seconds: f32) {
         if self.paused {
-            self.last_tick_at = Instant::now();
+            self.owed_seconds = 0.0;
             return;
         }
-        let interval = Duration::from_secs_f32(1.0 / self.tps);
-        while self.last_tick_at.elapsed() >= interval {
+        self.owed_seconds += seconds.max(0.0);
+        let interval = 1.0 / self.tps;
+        let mut ran = 0;
+        while self.owed_seconds >= interval && ran < MAX_TICKS_PER_ADVANCE {
             self.step_once();
-            self.last_tick_at += interval;
+            self.owed_seconds -= interval;
+            ran += 1;
+        }
+        if ran == MAX_TICKS_PER_ADVANCE {
+            self.owed_seconds = 0.0;
+        }
+    }
+
+    pub fn handle_key(&mut self, key: Key) {
+        if self.show_help {
+            self.show_help = false;
+            return;
+        }
+        match key {
+            Key::Char('q') if self.controls.quit => self.should_quit = true,
+            Key::Char('p') if self.controls.restart && !self.presets.is_empty() => {
+                self.restart((self.preset + 1) % self.presets.len(), self.seed)
+            }
+            Key::Char('r') if self.controls.restart => {
+                self.restart(self.preset, self.seed.wrapping_add(1))
+            }
+            Key::Esc => self.clear_selection(),
+            Key::Char(' ') => self.paused = !self.paused,
+            Key::Char('+') | Key::Char('=') => self.speed_up(),
+            Key::Char('-') | Key::Char('_') => self.slow_down(),
+            Key::Char('s') if self.paused => self.force_step(),
+            Key::Char('?') | Key::Char('h') => self.show_help = true,
+            Key::Char('m') => {
+                self.panel = match self.panel {
+                    Panel::Memes => Panel::Agent,
+                    Panel::Agent => Panel::Memes,
+                }
+            }
+            Key::Tab => self.cycle_selection(true),
+            Key::BackTab => self.cycle_selection(false),
+            Key::Up => self.move_cursor(Direction::North),
+            Key::Down => self.move_cursor(Direction::South),
+            Key::Left => self.move_cursor(Direction::West),
+            Key::Right => self.move_cursor(Direction::East),
+            Key::Char(_) => {}
+        }
+    }
+
+    /// A click on screen cell `(col, row)` of a frame sized `screen`. Clicking an
+    /// agent picks it; clicking empty ground moves the cursor and unpicks.
+    pub fn handle_click(&mut self, screen: Rect, col: u16, row: u16) {
+        if self.show_help {
+            self.show_help = false;
+            return;
+        }
+        if let Some(cell) = crate::view::world_cell_at(screen, self, col, row) {
+            self.pick_cell(cell);
         }
     }
 
@@ -158,10 +281,15 @@ impl App {
         let (dx, dy) = dir.delta();
         let w = self.sim.grid.width as i32;
         let h = self.sim.grid.height as i32;
-        self.cursor = Position::new(
+        self.pick_cell(Position::new(
             (self.cursor.x + dx).clamp(0, w - 1),
             (self.cursor.y + dy).clamp(0, h - 1),
-        );
+        ));
+    }
+
+    /// Put the cursor on `cell` and pick whoever stands there, or unpick.
+    pub fn pick_cell(&mut self, cell: Position) {
+        self.cursor = cell;
         match self
             .sim
             .agents
