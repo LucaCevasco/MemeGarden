@@ -26,7 +26,7 @@ impl SimRng {
     }
 
     pub fn gen_range_usize(&mut self, lo: usize, hi: usize) -> usize {
-        self.inner.gen_range(lo..hi)
+        self.inner.gen_range(lo as u64..hi as u64) as usize
     }
 
     pub fn gen_u32(&mut self) -> u32 {

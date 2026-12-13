@@ -1,0 +1,23 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo fmt --all --check
+      - run: cargo check --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked -p meme-garden-web --target wasm32-unknown-unknown
+      - run: for file in crates/meme-garden-web/assets/*.js; do node --check "$file"; done
+      - run: bash scripts/check-parity.sh

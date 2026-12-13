@@ -1,7 +1,3 @@
-//! The Meme Garden screen without a terminal: app state, input handling, and
-//! ratatui drawing. `meme-garden-cli` drives it with crossterm and
-//! `meme-garden-web` with ratzilla, so both show the same interface.
-
 mod app;
 mod view;
 

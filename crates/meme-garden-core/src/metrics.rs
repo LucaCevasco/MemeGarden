@@ -167,7 +167,7 @@ pub fn shannon_diversity(prevalence_by_kind: &[f32]) -> f32 {
     for &p in prevalence_by_kind {
         if p > 0.0 {
             let q = p / total;
-            h -= q * q.ln();
+            h -= q * libm::logf(q);
         }
     }
     h
@@ -229,6 +229,7 @@ pub enum Event {
         tick: u64,
         child: AgentId,
         parent: AgentId,
+        other_parent: AgentId,
         inherited: Vec<MemeId>,
     },
     Death {
@@ -252,6 +253,7 @@ pub enum Event {
         to: AgentId,
         given: f32,
         received: f32,
+        decision: crate::policy::Decision,
     },
     /// A victim killed by the hit gets its own `Death` event right after.
     Attack {
@@ -260,15 +262,23 @@ pub enum Event {
         victim: AgentId,
         stolen: f32,
         retaliated: bool,
+        decision: crate::policy::Decision,
+    },
+    Innovation {
+        tick: u64,
+        agent: AgentId,
+        variant: crate::meme::Meme,
     },
     Mutation {
         tick: u64,
+        variant: crate::meme::Meme,
         parent_meme: MemeId,
         child_meme: MemeId,
         field: MutatedField,
     },
     Recombination {
         tick: u64,
+        variant: crate::meme::Meme,
         parents: (MemeId, MemeId),
         child_meme: MemeId,
     },
@@ -304,6 +314,7 @@ impl Event {
             Event::Transmission { .. } => "transmission",
             Event::Share { .. } => "share",
             Event::Attack { .. } => "attack",
+            Event::Innovation { .. } => "innovation",
             Event::Mutation { .. } => "mutation",
             Event::Recombination { .. } => "recombination",
             Event::MemeForgotten { .. } => "meme_forgotten",

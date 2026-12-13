@@ -45,7 +45,7 @@ favor its own carriers.
 
 ### `TargetSelector`: on whom?
 
-- `Self_`: never picks a neighbor, so a targeted meme that mutates to `Self_` goes inert.
+- `Self_`: reserved for non-neighbor semantics. Mutation samples only the five neighbor selectors.
 - `Kin`: parents, children, and siblings (agents sharing a parent).
 - `Ally` / `Stranger`: as defined above.
 - `HighEnergyAgent`: energy at or above `0.75 × max_energy`.

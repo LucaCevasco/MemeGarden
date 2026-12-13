@@ -13,6 +13,7 @@ pub enum LineageOrigin {
     Transmission,
     Imitation,
     Inheritance,
+    Innovation,
 }
 
 impl From<crate::meme::Channel> for LineageOrigin {
@@ -23,6 +24,7 @@ impl From<crate::meme::Channel> for LineageOrigin {
             Channel::Transmission => LineageOrigin::Transmission,
             Channel::Imitation => LineageOrigin::Imitation,
             Channel::Inheritance => LineageOrigin::Inheritance,
+            Channel::Innovation => LineageOrigin::Innovation,
         }
     }
 }
@@ -30,6 +32,7 @@ impl From<crate::meme::Channel> for LineageOrigin {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LineageNode {
     pub id: LineageId,
+    pub variant: LineageId,
     pub parents: SmallVec<[LineageId; 2]>,
     pub birth_tick: u64,
     pub origin: LineageOrigin,
@@ -56,12 +59,25 @@ impl LineageGraph {
         origin: LineageOrigin,
     ) -> LineageId {
         let id = LineageId(self.nodes.len() as u32);
+        let variant = match origin {
+            LineageOrigin::Starter
+            | LineageOrigin::Innovation
+            | LineageOrigin::Mutation
+            | LineageOrigin::Recombination => id,
+            LineageOrigin::Transmission | LineageOrigin::Imitation | LineageOrigin::Inheritance => {
+                parents
+                    .first()
+                    .and_then(|parent| self.get(*parent))
+                    .map_or(id, |node| node.variant)
+            }
+        };
         let hybrid = origin == LineageOrigin::Recombination
             || parents
                 .iter()
                 .any(|p| self.get(*p).is_some_and(|n| n.hybrid));
         self.nodes.push(LineageNode {
             id,
+            variant,
             parents,
             birth_tick,
             origin,
@@ -101,7 +117,7 @@ impl LineageGraph {
     /// Returns the founding Starter's id, or None if the chain is malformed.
     pub fn trace_to_starter(&self, id: LineageId) -> Option<LineageId> {
         let mut current = id;
-        for _ in 0..1024 {
+        for _ in 0..self.nodes.len() {
             let node = self.get(current)?;
             if node.origin == LineageOrigin::Starter {
                 return Some(current);

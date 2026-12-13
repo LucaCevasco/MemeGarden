@@ -1,8 +1,10 @@
 [build]
 target = "index.html"
+filehash = false
+inject_scripts = false
 
 [watch]
-watch = ["index.html", "src", "../meme-garden-ui/src", "../meme-garden-core/src", "../../configs/presets"]
+watch = ["index.html", "src", "assets", "../meme-garden-core/src", "../../configs/presets"]
 
 [serve]
 addresses = ["127.0.0.1"]

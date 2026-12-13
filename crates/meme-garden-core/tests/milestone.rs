@@ -1,4 +1,4 @@
-use meme_garden_core::experiment::{run_seed, Ablation, Ensemble};
+use meme_garden_core::experiment::{paired_difference, run_seed, Ablation, Ensemble, Winner};
 use meme_garden_core::*;
 
 const SEED: u64 = 42;
@@ -100,11 +100,131 @@ fn extreme_scarcity_crashes_the_population_regardless_of_memes() {
     let outcomes: Vec<_> = (1..=8)
         .map(|seed| run_seed(&high, seed, high.run.horizon, Ablation::NONE))
         .collect();
-    let mean_alive = Ensemble::from_outcomes(&outcomes).mean_alive;
+    let mean_alive = Ensemble::from_outcomes(&outcomes).mean_alive.mean;
     assert!(
         mean_alive < 0.05 * high.agents.count as f32,
         "high scarcity should leave under 5% of the founders alive, got mean {mean_alive}"
     );
+}
+
+#[test]
+fn survival_requires_a_carrier_and_threshold_not_a_lead() {
+    let mut config = cfg("low");
+    config.run.survival_threshold = 1.0;
+    let run = run_seed(&config, SEED, 1, Ablation::NONE);
+    assert!(matches!(
+        run.winner,
+        Winner::Cooperative | Winner::Aggressive
+    ));
+    for side in [run.cooperative, run.aggressive] {
+        assert!(side.carriers > 0 && !side.survived && !side.fixed);
+    }
+
+    config.memes.seed.clear();
+    config.run.survival_threshold = 0.0;
+    let empty = run_seed(&config, SEED, 1, Ablation::NONE);
+    assert_eq!(empty.winner, Winner::Tie);
+    assert!(!empty.cooperative.survived);
+    let summary = Ensemble::from_outcomes(&[empty]);
+    assert_eq!(summary.cooperative_share(), None);
+    assert_eq!(summary.cooperative.censored_seeds, 0);
+    assert_eq!(summary.cooperative.lifespan.n, 0);
+    assert_eq!(summary.cooperative.horizontal_fraction.n, 0);
+    assert_eq!(summary.mutation_rate.n, 0);
+}
+
+#[test]
+fn extinction_and_lifespans_use_completed_steps_and_handle_censoring() {
+    let mut config = cfg("low");
+    config.memes.seed.truncate(1);
+    config.memes.seed[0].carrier_fraction = 1.0;
+    config.agents.max_age = 2;
+    config.run.survival_threshold = 1.0;
+    let live = run_seed(&config, SEED, 1, Ablation::NONE);
+    assert!(live.cooperative.fixed && live.cooperative.survived);
+    assert_eq!(live.cooperative.first_extinction, None);
+    let summary = Ensemble::from_outcomes(&[live]);
+    assert_eq!(summary.cooperative.censored_seeds, 1);
+    assert_eq!(summary.cooperative.censored_founders, u64::from(live.alive));
+    assert_eq!(summary.cooperative.lifespan.mean, 1.0);
+
+    let collapsed = run_seed(&config, SEED, 10, Ablation::NONE);
+    assert_eq!(collapsed.winner, Winner::Collapse);
+    assert_eq!(collapsed.cooperative.first_extinction, Some(2));
+    assert!(!collapsed.cooperative.fixed && !collapsed.cooperative.survived);
+    let summary = Ensemble::from_outcomes(&[collapsed]);
+    assert_eq!(summary.cooperative.censored_seeds, 0);
+    assert_eq!(summary.cooperative.censored_founders, 0);
+    assert_eq!(summary.cooperative.lifespan.mean, 2.0);
+    assert_eq!(summary.mean_gap.n, 0);
+}
+
+#[test]
+fn behavior_counts_events_and_fitness_counts_both_parents() {
+    let mut config = cfg("low");
+    let mut sim = Ablation::NONE.build(&config, SEED);
+    let (mut agent_ticks, mut shares, mut attacks) = (0, 0, 0);
+    for _ in 0..100 {
+        agent_ticks += sim.agents.len() as u64;
+        sim.step();
+        let events = sim.events_drain();
+        shares += events
+            .iter()
+            .filter(|event| matches!(event, Event::Share { .. }))
+            .count() as u64;
+        attacks += events
+            .iter()
+            .filter(|event| matches!(event, Event::Attack { .. }))
+            .count() as u64;
+    }
+    let run = run_seed(&config, SEED, 100, Ablation::NONE);
+    assert!(shares > 0 && attacks > 0);
+    assert_eq!(
+        (run.agent_ticks, run.shares, run.attacks),
+        (agent_ticks, shares, attacks)
+    );
+    assert!(run.cooperative.founder_horizontal_spreads > 0);
+    assert!((1..=shares).contains(&run.meme_shares));
+    assert!((1..=attacks).contains(&run.meme_attacks));
+    let placebo = run_seed(&config, SEED, 100, Ablation::parse("placebo").unwrap());
+    assert_eq!((placebo.meme_shares, placebo.meme_attacks), (0, 0));
+
+    config.memes.seed.truncate(1);
+    config.memes.seed[0].carrier_fraction = 1.0;
+    config.reproduction.min_age = 1;
+    config.reproduction.energy_threshold = 20.0;
+    let run = run_seed(&config, SEED, 1, Ablation::parse("vertical-only").unwrap());
+    let births = run.alive - config.agents.count;
+    assert!(births > 0);
+    assert_eq!(run.cooperative.founder_offspring, 2 * u64::from(births));
+    assert_eq!(run.cooperative.founder_horizontal_spreads, 0);
+}
+
+#[test]
+fn paired_difference_matches_seeds_and_drops_either_undecided_arm() {
+    let template = run_seed(&cfg("low"), SEED, 1, Ablation::NONE);
+    let outcome = |seed, winner| experiment::SeedOutcome {
+        seed,
+        winner,
+        ..template
+    };
+    let left = [
+        outcome(1, Winner::Cooperative),
+        outcome(2, Winner::Aggressive),
+        outcome(3, Winner::Tie),
+        outcome(4, Winner::Cooperative),
+    ];
+    let right = [
+        outcome(4, Winner::Collapse),
+        outcome(3, Winner::Cooperative),
+        outcome(2, Winner::Aggressive),
+        outcome(1, Winner::Aggressive),
+    ];
+    let difference = paired_difference(&left, &right);
+    assert_eq!(difference.n, 2);
+    assert_eq!(difference.mean, 0.5);
+    assert!((difference.half_width - 0.98).abs() < 1e-6);
+    assert_eq!(paired_difference(&left, &right[..2]).to_string(), "n/a");
 }
 
 #[test]

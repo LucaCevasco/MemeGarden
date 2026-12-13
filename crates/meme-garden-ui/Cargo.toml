@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Backend-agnostic Meme Garden screen: state, input, and ratatui drawing, shared by the terminal and the browser."
+description = "Meme Garden terminal and snapshot views: state, input, and ratatui drawing."
 
 [dependencies]
 meme-garden-core = { workspace = true }

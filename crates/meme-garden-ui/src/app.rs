@@ -46,8 +46,6 @@ pub enum Key {
     Right,
 }
 
-/// What the host can offer. The terminal can quit; the browser can switch
-/// presets, reseed, and take clicks.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Controls {
     pub quit: bool,
@@ -57,6 +55,10 @@ pub struct Controls {
 
 /// Stop a slow frame from queueing hundreds of ticks.
 const MAX_TICKS_PER_ADVANCE: u32 = 50;
+
+fn ignore_step(_: &Metrics, _: &[Event]) -> Result<(), std::convert::Infallible> {
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -148,27 +150,44 @@ impl App {
     /// Account for `seconds` of wall time and run the ticks they pay for at the
     /// current speed. The host owns the clock.
     pub fn advance(&mut self, seconds: f32) {
+        let Ok(()) = self.advance_with(seconds, ignore_step);
+    }
+
+    pub fn advance_with<Error>(
+        &mut self,
+        seconds: f32,
+        mut on_step: impl FnMut(&Metrics, &[Event]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         if self.paused {
             self.owed_seconds = 0.0;
-            return;
+            return Ok(());
         }
         self.owed_seconds += seconds.max(0.0);
         let interval = 1.0 / self.tps;
         let mut ran = 0;
         while self.owed_seconds >= interval && ran < MAX_TICKS_PER_ADVANCE {
-            self.step_once();
+            self.step_once_with(&mut on_step)?;
             self.owed_seconds -= interval;
             ran += 1;
         }
         if ran == MAX_TICKS_PER_ADVANCE {
             self.owed_seconds = 0.0;
         }
+        Ok(())
     }
 
     pub fn handle_key(&mut self, key: Key) {
+        let Ok(()) = self.handle_key_with(key, ignore_step);
+    }
+
+    pub fn handle_key_with<Error>(
+        &mut self,
+        key: Key,
+        on_step: impl FnOnce(&Metrics, &[Event]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         if self.show_help {
             self.show_help = false;
-            return;
+            return Ok(());
         }
         match key {
             Key::Char('q') if self.controls.quit => self.should_quit = true,
@@ -182,7 +201,7 @@ impl App {
             Key::Char(' ') => self.paused = !self.paused,
             Key::Char('+') | Key::Char('=') => self.speed_up(),
             Key::Char('-') | Key::Char('_') => self.slow_down(),
-            Key::Char('s') if self.paused => self.force_step(),
+            Key::Char('s') if self.paused => self.step_once_with(on_step)?,
             Key::Char('?') | Key::Char('h') => self.show_help = true,
             Key::Char('m') => {
                 self.panel = match self.panel {
@@ -198,6 +217,7 @@ impl App {
             Key::Right => self.move_cursor(Direction::East),
             Key::Char(_) => {}
         }
+        Ok(())
     }
 
     /// A click on screen cell `(col, row)` of a frame sized `screen`. Clicking an
@@ -217,8 +237,16 @@ impl App {
     }
 
     pub fn step_once(&mut self) {
+        let Ok(()) = self.step_once_with(ignore_step);
+    }
+
+    fn step_once_with<Error>(
+        &mut self,
+        on_step: impl FnOnce(&Metrics, &[Event]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let m = self.sim.step();
         let events = self.sim.events_drain();
+        on_step(&m, &events)?;
         self.activity = Activity::default();
         for e in &events {
             self.count(e);
@@ -236,6 +264,7 @@ impl App {
         if let Some(a) = self.selected.and_then(|id| self.sim.agent(id)) {
             self.cursor = a.position;
         }
+        Ok(())
     }
 
     pub fn last_metrics(&self) -> Option<&Metrics> {
@@ -290,13 +319,18 @@ impl App {
     /// Put the cursor on `cell` and pick whoever stands there, or unpick.
     pub fn pick_cell(&mut self, cell: Position) {
         self.cursor = cell;
-        match self
+        let mut occupants = self
             .sim
             .agents
             .iter()
-            .find(|a| a.position == self.cursor)
-            .map(|a| a.id)
-        {
+            .filter(|agent| agent.position == cell)
+            .map(|agent| agent.id);
+        let first = occupants.clone().next();
+        let next = self.selected.and_then(|selected| {
+            occupants.position(|id| id == selected)?;
+            occupants.next()
+        });
+        match next.or(first) {
             Some(id) => self.select(id),
             None => {
                 self.selected = None;
@@ -376,6 +410,7 @@ impl App {
                 to,
                 given,
                 received,
+                ..
             } => line(
                 tick,
                 format!(
@@ -390,6 +425,7 @@ impl App {
                 victim,
                 stolen,
                 retaliated,
+                ..
             } => line(
                 tick,
                 format!(
@@ -414,6 +450,15 @@ impl App {
                 };
                 line(tick, text, vec![from, to])
             }
+            Event::Innovation {
+                tick,
+                agent,
+                ref variant,
+            } => line(
+                tick,
+                format!("#{} invented a rule: {}", agent.0, variant.describe()),
+                vec![agent],
+            ),
             Event::Mutation {
                 tick,
                 child_meme,

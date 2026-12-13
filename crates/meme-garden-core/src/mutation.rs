@@ -51,7 +51,7 @@ pub fn mutate_in_place(meme: &mut Meme, rng: &mut SimRng, cfg: &MutationConfig) 
         }
         1 => {
             if rng.gen_bool(cfg.enum_swap_probability) {
-                let new = pick_other_variant(&TargetSelector::ALL, meme.target, rng);
+                let new = pick_other_variant(&TargetSelector::NEIGHBORS, meme.target, rng);
                 meme.target = new;
                 changed = true;
                 field = Some(MutatedField::Target);

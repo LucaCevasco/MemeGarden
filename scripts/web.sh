@@ -5,4 +5,5 @@
 #   cargo install trunk --version 0.21.14 --locked
 set -euo pipefail
 cd "$(dirname "$0")/../crates/meme-garden-web"
+if [[ -n ${NO_COLOR:-} ]]; then export NO_COLOR=true; fi
 exec trunk serve --release "$@"

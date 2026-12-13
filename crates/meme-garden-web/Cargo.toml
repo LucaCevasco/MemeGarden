@@ -6,14 +6,17 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Meme Garden in the browser: the same terminal screen, compiled to WebAssembly."
+description = "Interactive microscope for cultural evolution, powered by a WebAssembly worker."
 publish = false
 
 [[bin]]
 name = "meme-garden-web"
 path = "src/main.rs"
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
+[dependencies]
 meme-garden-core = { workspace = true }
-meme-garden-ui = { workspace = true }
-ratzilla = "0.3"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

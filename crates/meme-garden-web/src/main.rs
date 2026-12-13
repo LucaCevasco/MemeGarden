@@ -1,10 +1,10 @@
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
+mod archive;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod web;
 
 #[cfg(target_arch = "wasm32")]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    web::run()
-}
+fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {

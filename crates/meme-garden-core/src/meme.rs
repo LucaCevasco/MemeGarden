@@ -114,6 +114,13 @@ pub enum TargetSelector {
 }
 
 impl TargetSelector {
+    pub const NEIGHBORS: [TargetSelector; 5] = [
+        Self::Kin,
+        Self::Ally,
+        Self::Stranger,
+        Self::HighEnergyAgent,
+        Self::LowEnergyAgent,
+    ];
     pub const ALL: [TargetSelector; 6] = [
         TargetSelector::Self_,
         TargetSelector::Kin,
@@ -161,6 +168,7 @@ pub enum Channel {
     Transmission,
     Imitation,
     Inheritance,
+    Innovation,
 }
 
 impl Channel {

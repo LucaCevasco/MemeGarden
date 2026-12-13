@@ -12,6 +12,80 @@ fn workspace_root() -> std::path::PathBuf {
     m.parent().unwrap().parent().unwrap().to_path_buf()
 }
 
+fn sweep() -> Command {
+    let mut command = Command::new(cargo_bin());
+    command
+        .current_dir(workspace_root())
+        .args(["sweep", "--preset", "cooperation-vs-selfish-low"]);
+    command
+}
+
+#[test]
+fn sweep_rejects_empty_and_overflowing_ranges() {
+    for args in [
+        vec!["--ticks", "0"],
+        vec!["--seeds", "0"],
+        vec!["--seed-start", "18446744073709551615", "--seeds", "2"],
+    ] {
+        let output = sweep().args(args).output().unwrap();
+        assert!(!output.status.success());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+    }
+}
+
+#[test]
+fn sweep_exports_ordered_records_and_reports_undefined_comparisons() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("seeds.jsonl");
+    let run = || {
+        sweep()
+            .args([
+                "--seed-start",
+                "18446744073709551614",
+                "--seeds",
+                "2",
+                "--ticks",
+                "3",
+                "--set",
+                "agents.max_age=1",
+                "--ablation",
+                "none,vertical-only",
+                "--per-seed",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains("| none | 0 | 0 | 0 | 2 | n/a | n/a |"));
+    assert!(report.contains("| none | vertical-only | 0 | n/a |"));
+    let data = std::fs::read_to_string(&path).unwrap();
+    let records: Vec<serde_json::Value> = data
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(records.len(), 4);
+    for (index, record) in records.iter().enumerate() {
+        assert_eq!(record["seed"], u64::MAX - 1 + (index % 2) as u64);
+        assert_eq!(record["ablation"], ["none", "vertical-only"][index / 2]);
+        assert_eq!(record["winner"], "collapse");
+        assert_eq!(record["cooperative"]["first_extinction"], 1);
+        assert_eq!(
+            record["cooperative"]["horizontal_fraction"],
+            serde_json::Value::Null
+        );
+        assert_eq!(record["agent_ticks"], 120);
+    }
+    assert!(!run().status.success());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), data);
+}
+
 #[test]
 fn sweep_scarcity_produces_distinct_outcomes_and_each_is_deterministic() {
     let root = workspace_root();

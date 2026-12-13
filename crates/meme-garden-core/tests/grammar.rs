@@ -62,6 +62,33 @@ fn shares_to(ds: &[Decision]) -> Vec<AgentId> {
 }
 
 #[test]
+fn decision_explains_the_draw_and_its_base_probability() {
+    let mut donor = agent(30.0, starters::share_with_allies());
+    donor.traits.push(AgentTrait::Generous);
+    let draws = decisions(&donor, vec![neighbor(1, 1, 8.0, true)]);
+    let mut sources = (false, false);
+    for draw in draws
+        .iter()
+        .filter(|draw| matches!(draw.action, Action::Share(_)))
+    {
+        assert!((draw.without_memes - 0.25).abs() < 1e-6);
+        assert!((draw.probability - 1.7 / 4.7).abs() < 1e-6);
+        match draw.source {
+            policy::DecisionSource::Meme(id) => {
+                assert_eq!(id, donor.inventory[0].id);
+                sources.0 = true;
+            }
+            policy::DecisionSource::Trait(kind) => {
+                assert_eq!(kind, AgentTrait::Generous);
+                sources.1 = true;
+            }
+            policy::DecisionSource::Baseline => panic!("sharing requires a proposal"),
+        }
+    }
+    assert_eq!(sources, (true, true));
+}
+
+#[test]
 fn target_selector_decides_who_receives() {
     let ally = neighbor(1, 1, 8.0, true);
     let stranger = neighbor(2, -1, 5.0, false);

@@ -9,7 +9,7 @@ A run writes three artifacts under `runs/<YYYYMMDD-HHMMSS>-<short-name>/`:
 
 ## `events.jsonl`
 
-Each line is one record. Records are discriminated by a `"kind"` field.
+Each line is one record. Records are discriminated by a `"kind"` field. Examples below show selected fields; the full serialized types are in `crates/meme-garden-core/src/metrics.rs`.
 
 ### Per-tick aggregate record (`kind: "tick"`)
 
@@ -19,16 +19,16 @@ Each line is one record. Records are discriminated by a `"kind"` field.
   "tick": 0,
   "alive": 120,
   "food_count": 324,
-  "population_by_trait": { "Generous": 42, "Cautious": 24, "Aggressive": 24, "Conformist": 30 },
+  "population_by_trait": { "generous": 42, "cautious": 24, "aggressive": 24, "conformist": 30 },
   "meme_count": 60,
   "meme_prevalence_by_kind": {
-    "Cooperative": 0.50,
-    "Defensive": 0.0,
-    "Imitative": 0.0,
-    "Aggressive": 0.50,
-    "Punitive": 0.0,
-    "Conformist": 0.0,
-    "Mutant": 0.0
+    "cooperative": 0.50,
+    "defensive": 0.0,
+    "imitative": 0.0,
+    "aggressive": 0.50,
+    "punitive": 0.0,
+    "conformist": 0.0,
+    "mutant": 0.0
   },
   "diversity_shannon": 1.0,
   "dominance_top1_fraction": 0.50,
@@ -41,14 +41,14 @@ Each line is one record. Records are discriminated by a `"kind"` field.
 }
 ```
 
-Emitted every `run.metrics_emit_every` ticks (default every tick).
+Emitted every `run.metrics_emit_every` ticks (default every tick), starting at tick 0. On normal shutdown the CLI appends the last aggregate if not already sampled.
 
 ### Event records (between tick records)
 
 Birth:
 
 ```json
-{ "kind": "birth", "tick": 73, "child": 121, "parent": 17, "inherited": [4, 12] }
+{ "kind": "birth", "tick": 73, "child": 121, "parent": 17, "other_parent": 19, "inherited": [4, 12] }
 ```
 
 Death:
@@ -106,13 +106,7 @@ Cluster snapshot (every `cluster_snapshot_every` ticks):
 
 ## Ordering guarantees
 
-Within a single tick boundary the order of records is:
-
-1. All event records produced during that tick (in the order they were appended).
-2. The per-tick aggregate record for that tick.
-
-So a reader that wants to attribute events to ticks can either read the `tick` field on
-each event record or use the "next `kind: tick`" record as the closing marker.
+Group records by their zero-based `tick`, not by the next aggregate. A tick can lack a sampled aggregate and a cluster snapshot can follow the aggregate. A retained mutation or innovation precedes a fusion consuming it. Browser step numbers count completed ticks, so event tick 0 appears in step 1.
 
 ## `summary.csv`
 
@@ -122,7 +116,7 @@ Header:
 tick,alive,food_count,meme_count,prevalence_cooperative,prevalence_defensive,prevalence_imitative,prevalence_aggressive,prevalence_punitive,prevalence_conformist,prevalence_mutant,horizontal_cooperative,horizontal_defensive,horizontal_imitative,horizontal_aggressive,horizontal_punitive,horizontal_conformist,horizontal_mutant,transmissibility_cooperative,transmissibility_defensive,transmissibility_imitative,transmissibility_aggressive,transmissibility_punitive,transmissibility_conformist,transmissibility_mutant,mean_mutation_rate,hybrid_prevalence,hybrid_cooperative_fraction,diversity_shannon,dominance_top1,mean_energy,mean_age,transmissions,mutations,births,deaths
 ```
 
-One row per emitted tick. Floats formatted with 4 decimal places for prevalence /
+One row per executed tick, independent of JSONL sampling. Floats formatted with 4 decimal places for prevalence /
 fractions, 3 for energy, integers for counts. Backwards-compatible note: the first
 columns (`tick,alive,food_count,...`) include the POC's existing summary fields so
 existing tooling keeps working.
@@ -139,8 +133,12 @@ embedding would make the file large and prone to drift if hand-edited.
 The first line of `events.jsonl` MUST be a header record:
 
 ```json
-{ "kind": "header", "schema_version": 3, "run_id": "20260519-103045-cooperation-vs-selfish-low", "core_version": "0.1.0" }
+{ "kind": "header", "schema_version": 4, "run_id": "20260519-103045-cooperation-vs-selfish-low", "core_version": "0.1.0" }
 ```
+
+Version 4 adds `other_parent` to `birth` and a `decision` object to executed `share` and `attack` events. A decision records the action, stance, winning source (`"baseline"`, `{"trait":"generous"}` or `{"meme":4}` for example), and probabilities `probability` and `without_memes` for that action category with and without meme proposals. The meme identifier here is the individual copy, not a grouped variant ID.
+
+`mutation` and `recombination` include `variant` (the complete newly created `Meme`). `parent_meme` references the source copy. Experimental `innovation` records contain `tick`, `agent` and `variant`; the new rule is a parentless lineage root. Default CLI runs do not enable invention.
 
 Version 3 added `share` and `attack` events and the `mean_mutation_rate` field. Version 2 added `channel` (`transmission` or `imitation`) to `transmission` events, and the `horizontal_*` and `transmissibility_*` fields to tick records and `summary.csv`.
 

@@ -16,12 +16,14 @@ pub mod agent;
 pub mod ai;
 pub mod config;
 pub mod experiment;
+mod grid;
 pub mod lineage;
 pub mod meme;
 pub mod metrics;
 pub mod mutation;
 pub mod policy;
 pub mod rng;
+mod spatial;
 pub mod starters;
 pub mod world;
 
@@ -36,3 +38,4 @@ pub use metrics::{
 pub use world::Simulation;
 
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const EVENT_SCHEMA: u32 = 4;

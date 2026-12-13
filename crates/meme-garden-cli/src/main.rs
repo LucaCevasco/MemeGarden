@@ -52,7 +52,7 @@ enum Cmd {
         #[arg(long)]
         run_id: Option<String>,
     },
-    /// Run a seed ensemble under each ablation and print win-rates with 95% CIs.
+    /// Compare survival, leads, behavior and founder fitness on matched seeds.
     #[command(group = ArgGroup::new("source").required(false).args(["config", "preset"]))]
     Sweep {
         #[arg(long, default_value = "configs/default.toml")]
@@ -60,8 +60,8 @@ enum Cmd {
         #[arg(long)]
         preset: Option<String>,
         /// Number of seeds, starting at --seed-start.
-        #[arg(long, default_value_t = 100)]
-        seeds: u64,
+        #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..))]
+        seeds: u32,
         #[arg(long, default_value_t = 1)]
         seed_start: u64,
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
@@ -76,6 +76,9 @@ enum Cmd {
         /// Override a config key for every run, e.g. `--set cognition.contagion_cost=0.2`.
         #[arg(long = "set")]
         overrides: Vec<String>,
+        /// Create a JSONL file with one record per ablation and seed (never overwrite).
+        #[arg(long, value_name = "JSONL")]
+        per_seed: Option<PathBuf>,
     },
     /// Print one frame of the TUI as plain text after N ticks (no terminal needed).
     #[command(group = ArgGroup::new("source").required(false).args(["config", "preset"]))]
@@ -159,13 +162,18 @@ fn main() -> Result<()> {
             ticks,
             ablation,
             overrides,
+            per_seed,
         } => sweep(
             config,
             preset,
-            seed_start..seed_start + seeds,
+            seed_start
+                ..=seed_start
+                    .checked_add(u64::from(seeds - 1))
+                    .context("seed range overflows u64")?,
             ticks,
             &ablation,
             &overrides,
+            per_seed,
         ),
         Cmd::Snapshot {
             config,
@@ -177,9 +185,10 @@ fn main() -> Result<()> {
             height,
             help_overlay,
         } => {
-            let (cfg, _) = resolve_config(config, preset)?;
+            let (cfg, short_name) = resolve_config(config, preset)?;
             cfg.validate().with_context(|| "validating config")?;
             let mut app = meme_garden_ui::App::new(Simulation::new(cfg, seed), 10.0);
+            app.presets.push((short_name, app.sim.config().clone()));
             for _ in 0..ticks {
                 app.step_once();
             }
@@ -226,35 +235,20 @@ fn run_tui(
     run_id: Option<String>,
     tps: f32,
 ) -> Result<()> {
-    let (mut cfg, short_name) = resolve_config(config, preset)?;
+    let (cfg, short_name) = resolve_config(config, preset)?;
     cfg.validate().with_context(|| "validating config")?;
-    if let Some(s) = seed {
-        cfg.run.seed = s;
-    }
     let run_id = run_id.unwrap_or_else(|| runner::default_run_id(&short_name));
-    let mut writer = export::RunWriter::create(&run_id, &cfg)
+    let mut sim = Simulation::new(cfg, seed);
+    let mut writer = export::RunWriter::create(&run_id, &mut sim)
         .with_context(|| format!("creating run dir for {run_id}"))?;
-    let sim = Simulation::new(cfg.clone(), seed);
     let mut app = meme_garden_ui::App::new(sim, tps);
+    app.presets.push((short_name, app.sim.config().clone()));
     app.controls = meme_garden_ui::Controls {
         quit: true,
+        mouse: true,
         ..Default::default()
     };
-    // Header line first.
-    app.sim.emit_header(run_id.clone());
-    let header_events = app.sim.events_drain();
-    for e in &header_events {
-        writer.write_event(e)?;
-    }
-    let result = tui::run(&mut app);
-    // Persist whatever metrics the TUI accumulated. The TUI discards per-tick
-    // events as it runs, so — unlike headless — the JSONL holds only the header
-    // and one Tick record per retained metric, not the full birth/death/
-    // transmission stream. summary.csv is complete for the retained window.
-    for m in &app.history {
-        writer.write_summary_row(m)?;
-        writer.write_event(&meme_garden_core::Event::Tick(Box::new(m.clone())))?;
-    }
+    let result = tui::run(&mut app, &mut writer);
     writer.finalize()?;
     result
 }
@@ -267,19 +261,15 @@ fn run_headless(
     run_id: Option<String>,
 ) -> Result<()> {
     let (mut cfg, short_name) = resolve_config(config, preset)?;
-    cfg.validate().with_context(|| "validating config")?;
-    if let Some(s) = seed {
-        cfg.run.seed = s;
-    }
     if let Some(t) = ticks {
         cfg.run.horizon = t;
     }
-    let horizon = cfg.run.horizon;
+    cfg.validate().with_context(|| "validating config")?;
     let run_id = run_id.unwrap_or_else(|| runner::default_run_id(&short_name));
-    let mut writer = export::RunWriter::create(&run_id, &cfg)
-        .with_context(|| format!("creating run dir for {run_id}"))?;
     let mut sim = Simulation::new(cfg, seed);
-    runner::run_to_horizon(&mut sim, &mut writer, horizon, &run_id)?;
+    let mut writer = export::RunWriter::create(&run_id, &mut sim)
+        .with_context(|| format!("creating run dir for {run_id}"))?;
+    runner::run_to_horizon(&mut sim, &mut writer)?;
     writer.finalize()?;
     eprintln!("wrote runs/{run_id}/");
     Ok(())
@@ -288,12 +278,27 @@ fn run_headless(
 fn sweep(
     config: PathBuf,
     preset: Option<String>,
-    seeds: std::ops::Range<u64>,
+    seeds: std::ops::RangeInclusive<u64>,
     ticks: Option<u32>,
     ablations: &[String],
     overrides: &[String],
+    per_seed: Option<PathBuf>,
 ) -> Result<()> {
-    use meme_garden_core::experiment::{run_seed, Ablation, Ensemble};
+    use meme_garden_core::experiment::{
+        paired_difference, run_seed, Ablation, Ensemble, SeedOutcome,
+    };
+    use std::io::{BufWriter, Write};
+
+    #[derive(serde::Serialize)]
+    struct Record<'a> {
+        source: &'a str,
+        overrides: &'a [String],
+        ablation: &'a str,
+        horizon: u32,
+        survival_threshold: f32,
+        #[serde(flatten)]
+        outcome: &'a SeedOutcome,
+    }
 
     let (mut cfg, short_name) = resolve_config(config, preset)?;
     for o in overrides {
@@ -307,20 +312,30 @@ fn sweep(
         .collect::<Result<Vec<_>>>()?;
     let seeds: Vec<u64> = seeds.collect();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut export = per_seed
+        .map(|path| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map(BufWriter::new)
+                .with_context(|| format!("creating {}", path.display()))
+        })
+        .transpose()?;
 
     if !overrides.is_empty() {
         println!("overrides: {}", overrides.join(" "));
     }
     println!(
-        "{short_name}: {} seeds ({}..={}), horizon {horizon}",
+        "{short_name}: {} seeds ({}..={}), horizon {horizon}, survival threshold {}\n",
         seeds.len(),
-        seeds.first().copied().unwrap_or(0),
-        seeds.last().copied().unwrap_or(0)
+        seeds[0],
+        seeds[seeds.len() - 1],
+        cfg.run.survival_threshold,
     );
-    println!(
-        "| ablation | coop | aggr | tie | collapse | coop share (95% CI) | mean gap | coop horiz | aggr horiz | coop trans | aggr trans | mutation rate | mean alive |"
-    );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("| ablation | coop leads | aggr leads | tie | collapse | coop share (95% Wilson) | mean gap | mean alive |");
+    println!("|---|---|---|---|---|---|---|---|");
+    let mut results = Vec::new();
     for ablation in ablations {
         let chunk = seeds.len().div_ceil(workers).max(1);
         let outcomes: Vec<_> = std::thread::scope(|s| {
@@ -340,39 +355,106 @@ fn sweep(
                 .flat_map(|h| h.join().expect("sweep worker panicked"))
                 .collect()
         });
-        let e = Ensemble::from_outcomes(&outcomes);
-        let (p, lo, hi) = e.cooperative_share();
-        println!(
-            "| {} | {} | {} | {} | {} | {:.2} [{:.2}, {:.2}] | {:+.3} | {:.2} | {:.2} | {} | {} | {} | {:.1} |",
-            ablation.label(),
-            e.cooperative,
-            e.aggressive,
-            e.tie,
-            e.collapse,
-            p,
-            lo,
-            hi,
-            e.mean_gap,
-            e.cooperative_horizontal,
-            e.aggressive_horizontal,
-            e.cooperative_transmissibility,
-            e.aggressive_transmissibility,
-            e.mutation_rate,
-            e.mean_alive
+        let label = ablation.label();
+        if let Some(writer) = &mut export {
+            for outcome in &outcomes {
+                let record = Record {
+                    source: &short_name,
+                    overrides,
+                    ablation: &label,
+                    horizon,
+                    survival_threshold: cfg.run.survival_threshold,
+                    outcome,
+                };
+                serde_json::to_writer(&mut *writer, &record)?;
+                writeln!(writer)?;
+            }
+            writer.flush()?;
+        }
+        let summary = Ensemble::from_outcomes(&outcomes);
+        let share = summary.cooperative_share().map_or_else(
+            || "n/a".to_string(),
+            |(estimate, low, high)| format!("{estimate:.3} [{low:.3}, {high:.3}]"),
         );
+        println!(
+            "| {label} | {} | {} | {} | {} | {share} | {} | {} |",
+            summary.cooperative_leads,
+            summary.aggressive_leads,
+            summary.tie,
+            summary.collapse,
+            summary.mean_gap,
+            summary.mean_alive
+        );
+        results.push((label, summary, outcomes));
+    }
+    println!("\n| ablation | kind | >0 carriers | survived | fixed | first extinction (steps) | censored seeds | horiz | trans |");
+    println!("|---|---|---|---|---|---|---|---|---|");
+    for (label, summary, _) in &results {
+        for (name, kind) in [
+            ("coop", &summary.cooperative),
+            ("aggr", &summary.aggressive),
+        ] {
+            println!(
+                "| {label} | {name} | {} | {} | {} | {} | {} | {} | {} |",
+                kind.present,
+                kind.survived,
+                kind.fixed,
+                kind.first_extinction,
+                kind.censored_seeds,
+                kind.horizontal_fraction,
+                kind.transmissibility
+            );
+        }
+    }
+    println!("\n| ablation | shares / 1k | meme shares / 1k | attacks / 1k | meme attacks / 1k | mutation rate |");
+    println!("|---|---|---|---|---|---|");
+    for (label, summary, _) in &results {
+        println!(
+            "| {label} | {} | {} | {} | {} | {} |",
+            summary.shares_per_1k,
+            summary.meme_shares_per_1k,
+            summary.attacks_per_1k,
+            summary.meme_attacks_per_1k,
+            summary.mutation_rate
+        );
+    }
+    println!("\n| ablation | starting kind | founders | censored founders | lifespan (steps) | offspring / founder | spreads / founder |");
+    println!("|---|---|---|---|---|---|---|");
+    for (label, summary, _) in &results {
+        for (name, kind) in [
+            ("coop", &summary.cooperative),
+            ("aggr", &summary.aggressive),
+        ] {
+            println!(
+                "| {label} | {name} | {} | {} | {} | {} | {} |",
+                kind.founders, kind.censored_founders, kind.lifespan, kind.offspring, kind.spreads
+            );
+        }
+    }
+    if results.len() > 1 {
+        println!(
+            "\n| left | right | decided pairs | paired coop share difference (left − right) |"
+        );
+        println!("|---|---|---|---|");
+        for (index, (left, _, runs)) in results.iter().enumerate() {
+            for (right, _, other) in &results[index + 1..] {
+                let difference = paired_difference(runs, other);
+                println!("| {left} | {right} | {} | {difference} |", difference.n);
+            }
+        }
     }
     println!(
         "\nHow to read this:\n\
-- coop / aggr: seeds where that side's meme led among survivors at the horizon.\n\
-- tie: both sides equal (usually both extinct). collapse: everyone died.\n\
-- coop share: coop / (coop + aggr), with a 95% Wilson interval. 0.50 means no edge.\n\
-- mean gap: average of (coop prevalence - aggr prevalence) over surviving seeds.\n\
-- horiz: share of each side's carriers that caught the meme from a neighbor.\n\
-- trans: mean transmissibility of each side's memes. mutation rate: mean per-copy rate.\n\
-  Both show mean ± 95% half-width across seeds.\n\
-- Ablations: placebo = memes do nothing; equal-cost = same upkeep for every meme;\n\
-  vertical-only = memes pass only from parent to child. placebo+equal-cost is the\n\
-  null model and should sit near 0.50."
+- Leads compare final carrier counts, not survival. Tie includes both absent; collapse means nobody alive.\n\
+- Coop share = coop leads / all leads. Gap = coop − aggr prevalence, excluding collapses.\n\
+- Presence, survival and fixation count seeds out of all seeds. Survival needs a carrier and final prevalence ≥ threshold; fixed means every living agent carries it, with at least one alive.\n\
+- First extinction averages the first zero after seeding, even if the kind returns. Initially absent kinds are excluded; no loss by horizon is right-censored, not an extinction.\n\
+- Horiz = horizontal fraction of final carriers; trans = mean transmissibility of final copies. Mutation rate averages all final copies. Missing kinds/copies are excluded.\n\
+- Shares and attacks count executed events per 1,000 agent-steps (sum of agents alive at each step start). Meme columns count the subset selected by a meme proposal.\n\
+- Fitness groups founders by starting kind, even if it changes later. Within each seed divide by all founders of that kind; omit empty cohorts. Lifespan is capped at horizon (living founders censored). Each child counts for both parents; spreads count successful horizontal transfers of any kind from those founders, including imitation.\n\
+- Paired differences average coop lead indicators (1 or 0) subtracted within seed, only where both runs had a lead.\n\
+- ± = approximate 95% normal half-width across equally weighted seeds (n); n/a = undefined. Intervals are not adjusted for multiple comparisons.\n\
+- Placebo removes meme strength; equal-cost equalizes starter upkeep; vertical-only blocks horizontal spread."
     );
     Ok(())
 }

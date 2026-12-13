@@ -5,8 +5,9 @@
 use crate::action::{Action, Direction};
 use crate::agent::{Agent, AgentId, AgentTrait, Position};
 use crate::config::SimConfig;
-use crate::meme::{Effect, Meme, TargetSelector, Trigger};
+use crate::meme::{Effect, Meme, MemeId, TargetSelector, Trigger};
 use crate::rng::SimRng;
+use serde::{Deserialize, Serialize};
 
 /// Neighbors within this Chebyshev radius are perceived.
 pub const PERCEPTION_RADIUS: i32 = 4;
@@ -19,6 +20,7 @@ pub const TRUST_SIGNAL: f32 = 0.2;
 pub struct Perception {
     pub agent_id: AgentId,
     pub position: Position,
+    pub food_here: bool,
     pub adjacent_food: smallvec::SmallVec<[(i32, i32); 4]>,
     /// All neighbors within `PERCEPTION_RADIUS`, sorted by `AgentId`.
     pub neighbors: Vec<NeighborInfo>,
@@ -42,16 +44,28 @@ pub struct NeighborInfo {
 /// Transmission-phase modifiers chosen this tick. `broadcast` raises the odds
 /// of pushing memes to selected neighbors; `refuse` lowers the odds of adopting
 /// memes from them. Each holds the strongest active meme's selector and strength.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct Stance {
     pub broadcast: Option<(TargetSelector, f32)>,
     pub refuse: Option<(TargetSelector, f32)>,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionSource {
+    #[default]
+    Baseline,
+    Trait(AgentTrait),
+    Meme(MemeId),
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct Decision {
     pub action: Action,
     pub stance: Stance,
+    pub source: DecisionSource,
+    pub probability: f32,
+    pub without_memes: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +91,7 @@ struct Proposal {
 #[derive(Debug, Clone, Copy)]
 enum Source {
     Genes,
-    Meme(Effect, TargetSelector),
+    Meme(Effect, TargetSelector, MemeId),
 }
 
 fn category_of(effect: Effect) -> Option<Category> {
@@ -124,7 +138,7 @@ fn eligible(
 pub fn trigger_matches(trigger: Trigger, p: &Perception) -> bool {
     match trigger {
         Trigger::Hungry => p.hungry,
-        Trigger::NearFood => !p.adjacent_food.is_empty(),
+        Trigger::NearFood => p.food_here || !p.adjacent_food.is_empty(),
         Trigger::NearAlly => p
             .neighbors
             .iter()
@@ -182,7 +196,7 @@ pub fn compute_action(
     if agent.has_trait(AgentTrait::Conformist) {
         imitate_w *= 1.3;
     }
-    if !p.adjacent_food.is_empty() {
+    if p.food_here || !p.adjacent_food.is_empty() {
         eat_w = if p.hungry { 3.0 } else { 1.5 };
     } else if p.hungry {
         move_w *= 1.5;
@@ -200,6 +214,7 @@ pub fn compute_action(
         options.push(base(imitate_w, Category::Imitate));
     }
     options.push(base(1.0, Category::Idle));
+    let base_count = options.len();
 
     let mut stance = Stance::default();
     for meme in &agent.inventory {
@@ -211,12 +226,19 @@ pub fn compute_action(
             Some(category) => options.push(Proposal {
                 weight: strength,
                 category,
-                source: Source::Meme(meme.effect, meme.target),
+                source: Source::Meme(meme.effect, meme.target, meme.id),
             }),
             None => {
                 let slot = match meme.effect {
                     Effect::TransmitMeme => &mut stance.broadcast,
-                    _ => &mut stance.refuse,
+                    Effect::RefuseInteraction => &mut stance.refuse,
+                    Effect::MoveToward
+                    | Effect::MoveAway
+                    | Effect::Share
+                    | Effect::Attack
+                    | Effect::Imitate
+                    | Effect::IncreaseTrust
+                    | Effect::DecreaseTrust => unreachable!(),
                 };
                 if slot.map_or(true, |(_, s)| strength > s) {
                     *slot = Some((meme.target, strength));
@@ -235,12 +257,7 @@ pub fn compute_action(
         }
         r -= o.weight;
     }
-    let Some(chosen) = chosen else {
-        return Decision {
-            action: Action::Idle,
-            stance,
-        };
-    };
+    let chosen = chosen.unwrap_or(options[base_count - 1]);
 
     let candidates: Vec<&NeighborInfo> = p
         .neighbors
@@ -248,7 +265,7 @@ pub fn compute_action(
         .filter(|n| eligible(chosen.category, agent, p, cfg, n))
         .filter(|n| match chosen.source {
             Source::Genes => true,
-            Source::Meme(_, selector) => selects(selector, n),
+            Source::Meme(_, selector, _) => selects(selector, n),
         })
         .collect();
     let lowest_energy = || {
@@ -266,10 +283,10 @@ pub fn compute_action(
 
     let action = match chosen.category {
         Category::Move => match (chosen.source, nearest()) {
-            (Source::Meme(Effect::MoveToward, _), Some(n)) => {
+            (Source::Meme(Effect::MoveToward, _, _), Some(n)) => {
                 Action::Move(step_toward(p.position, n.position))
             }
-            (Source::Meme(Effect::MoveAway, _), Some(n)) => {
+            (Source::Meme(Effect::MoveAway, _, _), Some(n)) => {
                 Action::Move(step_away(p.position, n.position))
             }
             _ => sample_move(p, rng),
@@ -282,15 +299,44 @@ pub fn compute_action(
             .max_by(|a, b| a.energy.total_cmp(&b.energy))
             .map_or(Action::Idle, |n| Action::Imitate(n.id)),
         Category::Signal => match (chosen.source, nearest()) {
-            (Source::Meme(Effect::IncreaseTrust, _), Some(n)) => Action::Signal(n.id, TRUST_SIGNAL),
-            (Source::Meme(Effect::DecreaseTrust, _), Some(n)) => {
+            (Source::Meme(Effect::IncreaseTrust, _, _), Some(n)) => {
+                Action::Signal(n.id, TRUST_SIGNAL)
+            }
+            (Source::Meme(Effect::DecreaseTrust, _, _), Some(n)) => {
                 Action::Signal(n.id, -TRUST_SIGNAL)
             }
             _ => Action::Idle,
         },
         Category::Idle => Action::Idle,
     };
-    Decision { action, stance }
+    let source = match chosen.source {
+        Source::Meme(_, _, id) => DecisionSource::Meme(id),
+        Source::Genes => match chosen.category {
+            Category::Share => DecisionSource::Trait(AgentTrait::Generous),
+            Category::Attack => DecisionSource::Trait(AgentTrait::Aggressive),
+            Category::Move
+            | Category::Imitate
+            | Category::Signal
+            | Category::Eat
+            | Category::Idle => DecisionSource::Baseline,
+        },
+    };
+    let weight = |proposals: &[Proposal]| {
+        proposals
+            .iter()
+            .filter(|proposal| proposal.category == chosen.category)
+            .map(|proposal| proposal.weight)
+            .sum::<f32>()
+    };
+    let baseline = &options[..base_count];
+    Decision {
+        action,
+        stance,
+        source,
+        probability: weight(&options) / total,
+        without_memes: weight(baseline)
+            / baseline.iter().map(|proposal| proposal.weight).sum::<f32>(),
+    }
 }
 
 fn sample_move(p: &Perception, rng: &mut SimRng) -> Action {

@@ -6,51 +6,16 @@ use crate::action::Action;
 use crate::agent::{Agent, AgentId, AgentTrait, Position};
 use crate::config::SimConfig;
 use crate::lineage::{LineageGraph, LineageId, LineageOrigin};
-use crate::meme::{Channel, MemeId, MemeKind};
+use crate::meme::{Channel, Meme, MemeId, MemeKind, TargetSelector, Trigger};
 use crate::metrics::{
     shannon_diversity, top1_fraction, ClusterEntry, DeathCause, Event, ExtinctionScope, Metrics,
 };
 use crate::policy::{compute_action, selects, Decision, NeighborInfo, Perception, Stance};
 use crate::rng::SimRng;
+use crate::spatial::SpatialIndex;
 use crate::starters;
 
-#[derive(Debug, Clone)]
-pub struct Grid {
-    pub width: u32,
-    pub height: u32,
-    food: Vec<bool>,
-}
-
-impl Grid {
-    pub fn new(width: u32, height: u32) -> Self {
-        Self {
-            width,
-            height,
-            food: vec![false; (width * height) as usize],
-        }
-    }
-
-    pub fn idx(&self, x: i32, y: i32) -> usize {
-        (y as u32 * self.width + x as u32) as usize
-    }
-
-    pub fn in_bounds(&self, x: i32, y: i32) -> bool {
-        x >= 0 && y >= 0 && (x as u32) < self.width && (y as u32) < self.height
-    }
-
-    pub fn has_food(&self, x: i32, y: i32) -> bool {
-        self.in_bounds(x, y) && self.food[self.idx(x, y)]
-    }
-
-    pub fn set_food(&mut self, x: i32, y: i32, v: bool) {
-        let i = self.idx(x, y);
-        self.food[i] = v;
-    }
-
-    pub fn food_count(&self) -> u32 {
-        self.food.iter().filter(|f| **f).count() as u32
-    }
-}
+pub use crate::grid::Grid;
 
 /// Outcome of a single meme-acquisition attempt. Recombined / Replaced both
 /// result in inventory mutation; Rejected and Skipped leave inventory untouched.
@@ -60,10 +25,10 @@ enum AcquireOutcome {
     Skipped,
     Rejected,
     Replaced,
-    Recombined,
+    Recombined(MemeId),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Simulation {
     pub config: SimConfig,
     pub grid: Grid,
@@ -80,15 +45,14 @@ pub struct Simulation {
     extinction_population_emitted: bool,
     extinction_memes_emitted: bool,
     mutations_this_tick: u32,
+    last_innovation_tick: u64,
 }
 
 impl Simulation {
     pub fn new(mut config: SimConfig, seed_override: Option<u64>) -> Self {
         let seed = seed_override.unwrap_or(config.run.seed);
-        // Apply scarcity preset transform once at construction so the resolved
-        // food.* values reflect what actually drives the run. The on-disk config
-        // copy written by the CLI must come from this resolved struct.
-        let _ = config.apply_scarcity();
+        config.apply_scarcity().expect("validated scarcity level");
+        config.scarcity.level = "custom".into();
         if let Some(s) = seed_override {
             config.run.seed = s;
         }
@@ -104,12 +68,7 @@ impl Simulation {
         }
 
         let mut grid = Grid::new(config.world.width, config.world.height);
-        let cells = (config.world.width * config.world.height) as usize;
-        for i in 0..cells {
-            if rng.gen_bool(config.food.initial_density) {
-                grid.food[i] = true;
-            }
-        }
+        grid.regrow(config.food.initial_density, &mut rng);
 
         let mut agents = Vec::with_capacity(config.agents.count as usize);
         let mut next_meme_id = 1u32;
@@ -187,6 +146,7 @@ impl Simulation {
             extinction_population_emitted: false,
             extinction_memes_emitted: false,
             mutations_this_tick: 0,
+            last_innovation_tick: 0,
         }
     }
 
@@ -255,13 +215,14 @@ impl Simulation {
                     self.tick,
                 );
                 self.pending_events.push(Event::Recombination {
+                    variant: child.clone(),
                     tick: self.tick,
                     parents: (old.id, new_meme.id),
                     child_meme: child.id,
                 });
                 self.agents[agent_idx].inventory.remove(j);
                 self.agents[agent_idx].inventory.push(child);
-                AcquireOutcome::Recombined
+                AcquireOutcome::Recombined(new_child_id)
             } else if r < p_recombine + p_replace {
                 let agent_id = self.agents[agent_idx].id;
                 self.agents[agent_idx].inventory.remove(j);
@@ -294,6 +255,74 @@ impl Simulation {
         }
     }
 
+    pub fn innovate_from_experience(&mut self) {
+        if self.tick <= self.last_innovation_tick {
+            return;
+        }
+        self.last_innovation_tick = self.tick;
+        let mut candidates = Vec::new();
+        for (index, agent) in self.agents.iter().enumerate() {
+            if !agent.alive {
+                continue;
+            }
+            let rule = if agent.last_attacked_tick == Some(self.tick - 1) {
+                Meme {
+                    trigger: Trigger::AttackedRecently,
+                    ..starters::avoid_strangers()
+                }
+            } else if agent.action_succeeded {
+                match agent.last_action {
+                    Action::Share(_) if agent.experience.shares == 1 => Meme {
+                        trigger: Trigger::NearStranger,
+                        target: TargetSelector::Stranger,
+                        ..starters::share_with_allies()
+                    },
+                    Action::Attack(_) if agent.experience.attacks == 1 => Meme {
+                        target: TargetSelector::LowEnergyAgent,
+                        ..starters::attack_low_energy_outsiders()
+                    },
+                    Action::Share(_)
+                    | Action::Attack(_)
+                    | Action::Move(_)
+                    | Action::Eat
+                    | Action::Imitate(_)
+                    | Action::Signal(_, _)
+                    | Action::Idle => continue,
+                }
+            } else {
+                continue;
+            };
+            if !agent.inventory.iter().any(|meme| meme.same_strain(&rule)) {
+                candidates.push((index, rule));
+            }
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        let choice = self.rng.gen_range_usize(0, candidates.len());
+        let (index, mut variant) = candidates.swap_remove(choice);
+        variant.id = MemeId(self.next_meme_id);
+        self.next_meme_id += 1;
+        variant.acquired_via = Channel::Innovation;
+        variant.lineage_id = self
+            .lineage
+            .add(smallvec![], self.tick, LineageOrigin::Innovation);
+        let at = self.pending_events.len();
+        if !matches!(
+            self.try_acquire(index, variant.clone()),
+            AcquireOutcome::Skipped | AcquireOutcome::Rejected
+        ) {
+            self.pending_events.insert(
+                at,
+                Event::Innovation {
+                    tick: self.tick,
+                    agent: self.agents[index].id,
+                    variant,
+                },
+            );
+        }
+    }
+
     /// Advance the simulation by one tick. Returns the per-tick metrics snapshot.
     /// Phase order is part of the determinism contract; reordering changes outputs.
     pub fn step(&mut self) -> Metrics {
@@ -301,9 +330,10 @@ impl Simulation {
         let decisions = self.policy_phase(&perceptions);
         let stances: Vec<Stance> = decisions.iter().map(|d| d.stance).collect();
         let (mut deaths, imitations) = self.action_phase(&perceptions, &decisions, &stances);
-        let pushed = self.transmission_phase(&stances);
+        let positions = self.spatial_index();
+        let pushed = self.transmission_phase(&stances, &positions);
         let transmissions = pushed + imitations;
-        let births = self.reproduction_phase(&perceptions);
+        let births = self.reproduction_phase(&positions);
         let mutations = std::mem::take(&mut self.mutations_this_tick);
         deaths += self.death_phase();
         self.world_maintenance_phase();
@@ -319,7 +349,7 @@ impl Simulation {
     /// schema version + run identity before the first tick.
     pub fn emit_header(&mut self, run_id: String) {
         self.pending_events.push(Event::Header {
-            schema_version: 3,
+            schema_version: crate::EVENT_SCHEMA,
             run_id,
             core_version: crate::CORE_VERSION.to_string(),
         });
@@ -327,12 +357,17 @@ impl Simulation {
 
     // ----- Phase implementations -----
 
+    fn spatial_index(&self) -> SpatialIndex {
+        SpatialIndex::new(self.grid.width, self.grid.height, &self.agents)
+    }
+
     fn perception_phase(&self) -> Vec<Perception> {
+        let positions = self.spatial_index();
         self.agents
             .iter()
             .map(|a| {
                 if a.alive {
-                    self.perceive(a)
+                    self.perceive(a, &positions)
                 } else {
                     Perception::default()
                 }
@@ -342,22 +377,25 @@ impl Simulation {
 
     /// What `id` sees right now, as the policy phase would see it.
     pub fn perception_of(&self, id: AgentId) -> Option<Perception> {
-        self.agent(id).map(|a| self.perceive(a))
+        self.agent(id)
+            .map(|agent| self.perceive(agent, &self.spatial_index()))
     }
 
-    fn perceive(&self, a: &Agent) -> Perception {
+    fn perceive(&self, a: &Agent, positions: &SpatialIndex) -> Perception {
         let mut p = Perception {
             agent_id: a.id,
             position: a.position,
+            food_here: self.grid.has_food(a.position.x, a.position.y),
             ..Default::default()
         };
         for (dx, dy) in [(0, -1), (0, 1), (1, 0), (-1, 0)] {
             let (nx, ny) = (a.position.x + dx, a.position.y + dy);
-            if self.grid.has_food(nx, ny) {
+            if self.grid.has_food(nx, ny) && self.grid.connected(a.position, Position::new(nx, ny))
+            {
                 p.adjacent_food.push((nx, ny));
             }
         }
-        p.neighbors = self.neighborhood_of(a);
+        p.neighbors = self.neighborhood_of(a, positions);
         p.hungry = a.energy < self.config.agents.starting_energy * 0.5;
         p.attacked_recently = a
             .last_attacked_tick
@@ -377,16 +415,17 @@ impl Simulation {
     ) -> Option<MemeId> {
         let (copy, mutation) = self.copy_meme(source, channel);
         let id = copy.id;
-        match self.try_acquire(idx, copy) {
-            AcquireOutcome::Accepted | AcquireOutcome::Replaced | AcquireOutcome::Recombined => {
-                if let Some(event) = mutation {
-                    self.pending_events.push(event);
-                    self.mutations_this_tick += 1;
-                }
-                Some(id)
-            }
-            AcquireOutcome::Skipped | AcquireOutcome::Rejected => None,
+        let at = self.pending_events.len();
+        let retained = match self.try_acquire(idx, copy) {
+            AcquireOutcome::Accepted | AcquireOutcome::Replaced => id,
+            AcquireOutcome::Recombined(child) => child,
+            AcquireOutcome::Skipped | AcquireOutcome::Rejected => return None,
+        };
+        if let Some(event) = mutation {
+            self.pending_events.insert(at, event);
+            self.mutations_this_tick += 1;
         }
+        Some(retained)
     }
 
     fn copy_meme(
@@ -409,7 +448,7 @@ impl Simulation {
             let outcome =
                 crate::mutation::mutate_in_place(&mut copy, &mut self.rng, &self.config.mutation);
             if let (true, Some(field)) = (outcome.mutated, outcome.field) {
-                let parent_meme = copy.id;
+                let parent_meme = meme.id;
                 copy.id = MemeId(self.next_meme_id);
                 self.next_meme_id += 1;
                 copy.lineage_id = self.lineage.add(
@@ -418,6 +457,7 @@ impl Simulation {
                     LineageOrigin::Mutation,
                 );
                 mutation = Some(Event::Mutation {
+                    variant: copy.clone(),
                     tick: self.tick,
                     parent_meme,
                     child_meme: copy.id,
@@ -431,14 +471,17 @@ impl Simulation {
     /// Living neighbors of `id` within perception range, as `id` sees them.
     pub fn neighborhood(&self, id: AgentId) -> Vec<NeighborInfo> {
         self.agent(id)
-            .map_or_else(Vec::new, |a| self.neighborhood_of(a))
+            .map_or_else(Vec::new, |a| self.neighborhood_of(a, &self.spatial_index()))
     }
 
-    fn neighborhood_of(&self, viewer: &Agent) -> Vec<NeighborInfo> {
-        self.agents
-            .iter()
+    fn neighborhood_of(&self, viewer: &Agent, positions: &SpatialIndex) -> Vec<NeighborInfo> {
+        positions
+            .candidates(viewer.position, crate::policy::PERCEPTION_RADIUS)
+            .into_iter()
+            .map(|index| &self.agents[index])
             .filter(|b| b.id != viewer.id && b.alive)
             .filter(|b| crate::policy::in_range(viewer.position, b.position))
+            .filter(|other| self.grid.connected(viewer.position, other.position))
             .map(|b| self.neighbor_info(viewer, b))
             .collect()
     }
@@ -470,13 +513,17 @@ impl Simulation {
         dst: usize,
         meme: &crate::meme::Meme,
         stances: &[Stance],
+        prestige_cutoff: Option<f32>,
     ) -> f32 {
         let cfg = &self.config.transmission;
         let mut p = cfg.base_rate * meme.transmissibility * self.agents[dst].social_copying_bias;
         if p <= 0.0 {
             return 0.0;
         }
-        if self.is_top_quartile_energy(src) {
+        if prestige_cutoff.map_or_else(
+            || self.is_top_quartile_energy(src),
+            |cutoff| self.agents[src].energy > cutoff,
+        ) {
             p += cfg.prestige_boost;
         }
         if let Some((sel, s)) = stances[src].broadcast {
@@ -570,34 +617,31 @@ impl Simulation {
             }
 
             self.agents[i].last_action = decisions[i].action;
+            self.agents[i].last_decision = Some(decisions[i]);
+            self.agents[i].action_succeeded = false;
             match decisions[i].action {
                 Action::Move(dir) => {
                     let (dx, dy) = dir.delta();
                     let nx = self.agents[i].position.x + dx;
                     let ny = self.agents[i].position.y + dy;
-                    if self.grid.in_bounds(nx, ny) {
-                        self.agents[i].position = Position { x: nx, y: ny };
-                    }
+                    self.agents[i].action_succeeded = self
+                        .grid
+                        .try_move(&mut self.agents[i].position, Position::new(nx, ny));
                 }
                 Action::Eat => {
                     let p = self.agents[i].position;
                     if self.grid.has_food(p.x, p.y) {
                         self.grid.set_food(p.x, p.y, false);
+                        self.agents[i].action_succeeded = true;
                         let new_e = (self.agents[i].energy + energy_per_food).min(max_energy);
                         self.agents[i].energy = new_e;
                     } else if let Some((fx, fy)) = perceptions[i].adjacent_food.first().copied() {
-                        // Convenience: step onto adjacent food and eat in same tick.
-                        let (cx, cy) = (self.agents[i].position.x, self.agents[i].position.y);
-                        let dx = (fx - cx).signum();
-                        let dy = (fy - cy).signum();
-                        let nx = cx + dx;
-                        let ny = cy + dy;
-                        if self.grid.in_bounds(nx, ny) {
-                            self.agents[i].position = Position { x: nx, y: ny };
-                        }
+                        self.grid
+                            .try_move(&mut self.agents[i].position, Position::new(fx, fy));
                         let p2 = self.agents[i].position;
                         if self.grid.has_food(p2.x, p2.y) {
                             self.grid.set_food(p2.x, p2.y, false);
+                            self.agents[i].action_succeeded = true;
                             let new_e = (self.agents[i].energy + energy_per_food).min(max_energy);
                             self.agents[i].energy = new_e;
                         }
@@ -616,7 +660,11 @@ impl Simulation {
                             self.agents[j].energy =
                                 (before + amount * share_recipient_mult).min(max_energy);
                             self.agents[j].adjust_trust(donor_id, 0.10);
+                            self.agents[i].experience.shares += 1;
+                            self.agents[j].experience.last_helper = Some(donor_id);
+                            self.agents[i].action_succeeded = true;
                             self.pending_events.push(Event::Share {
+                                decision: decisions[i],
                                 tick: self.tick,
                                 from: donor_id,
                                 to: target,
@@ -630,6 +678,7 @@ impl Simulation {
                     if let Some(j) = self.id_to_index(target) {
                         if self.agents[j].alive {
                             let at = self.pending_events.len();
+                            self.agents[i].action_succeeded = true;
                             let mut retaliated = false;
                             self.agents[i].energy = (self.agents[i].energy - attack_cost).max(0.0);
                             let stolen = attack_steal.min(self.agents[j].energy);
@@ -637,6 +686,8 @@ impl Simulation {
                             self.agents[i].energy =
                                 (self.agents[i].energy + stolen).min(max_energy);
                             let attacker = self.agents[i].id;
+                            self.agents[i].experience.attacks += 1;
+                            self.agents[j].experience.last_attacker = Some(attacker);
                             self.agents[j].last_attacked_tick = Some(self.tick);
                             self.agents[j].adjust_trust(attacker, -0.30);
                             if self.agents[j].energy <= 0.0 {
@@ -671,6 +722,7 @@ impl Simulation {
                             self.pending_events.insert(
                                 at,
                                 Event::Attack {
+                                    decision: decisions[i],
                                     tick: self.tick,
                                     attacker,
                                     victim: target,
@@ -699,10 +751,12 @@ impl Simulation {
                                 .cloned();
                             let adopt = pick
                                 .as_ref()
-                                .map_or(0.0, |m| self.adoption_probability(j, i, m, stances));
+                                .map_or(0.0, |m| self.adoption_probability(j, i, m, stances, None));
                             if let Some(m) = pick.filter(|_| self.rng.gen_bool(adopt)) {
                                 let (from, to) = (self.agents[j].id, self.agents[i].id);
                                 if let Some(id) = self.acquire_copy(i, &m, Channel::Imitation) {
+                                    self.agents[j].experience.spreads += 1;
+                                    self.agents[i].experience.last_teacher = Some(from);
                                     self.pending_events.push(Event::Transmission {
                                         tick: self.tick,
                                         from,
@@ -711,22 +765,39 @@ impl Simulation {
                                         channel: Channel::Imitation,
                                     });
                                     imitations += 1;
+                                    self.agents[i].action_succeeded = true;
                                 }
                             }
                         }
                     }
                 }
-                Action::Signal(target, delta) => self.agents[i].adjust_trust(target, delta),
-                Action::Idle => {}
+                Action::Signal(target, delta) => {
+                    self.agents[i].adjust_trust(target, delta);
+                    self.agents[i].action_succeeded = true;
+                }
+                Action::Idle => self.agents[i].action_succeeded = true,
             }
         }
 
         (deaths, imitations)
     }
 
-    fn transmission_phase(&mut self, stances: &[Stance]) -> u32 {
+    fn transmission_phase(&mut self, stances: &[Stance], positions: &SpatialIndex) -> u32 {
         let mut transmissions = 0;
         let superinfection = self.config.transmission.superinfection;
+
+        let mut energies: Vec<_> = self
+            .agents
+            .iter()
+            .filter(|agent| agent.alive)
+            .map(|agent| agent.energy)
+            .collect();
+        let quartile = energies.len() / 4;
+        let cutoff = (!energies.is_empty()).then(|| {
+            *energies
+                .select_nth_unstable_by(quartile, |left, right| right.total_cmp(left))
+                .1
+        });
 
         for i in self.shuffled_indices() {
             if !self.agents[i].alive || self.agents[i].inventory.is_empty() {
@@ -736,13 +807,11 @@ impl Simulation {
             let inv = self.agents[i].inventory.clone();
             let i_pos = self.agents[i].position;
             let i_id = self.agents[i].id;
-            let neighbors: Vec<usize> = self
-                .agents
-                .iter()
-                .enumerate()
-                .filter(|(j, b)| *j != i && b.alive && crate::policy::adjacent(i_pos, b.position))
-                .map(|(j, _)| j)
-                .collect();
+            let mut neighbors = positions.candidates(i_pos, 1);
+            neighbors.retain(|slot| {
+                let neighbor = self.agents[*slot].position;
+                crate::policy::adjacent(i_pos, neighbor) && self.grid.connected(i_pos, neighbor)
+            });
 
             for meme in &inv {
                 for &j in &neighbors {
@@ -752,13 +821,15 @@ impl Simulation {
                     if blocked {
                         continue;
                     }
-                    let p = self.adoption_probability(i, j, meme, stances);
+                    let p = self.adoption_probability(i, j, meme, stances, cutoff);
                     if !self.rng.gen_bool(p) {
                         continue;
                     }
 
                     let to = self.agents[j].id;
                     if let Some(id) = self.acquire_copy(j, meme, Channel::Transmission) {
+                        self.agents[i].experience.spreads += 1;
+                        self.agents[j].experience.last_teacher = Some(i_id);
                         self.pending_events.push(Event::Transmission {
                             tick: self.tick,
                             from: i_id,
@@ -774,7 +845,7 @@ impl Simulation {
         transmissions
     }
 
-    fn reproduction_phase(&mut self, perceptions: &[Perception]) -> u32 {
+    fn reproduction_phase(&mut self, positions: &SpatialIndex) -> u32 {
         let mut births = 0u32;
         let threshold = self.config.reproduction.energy_threshold;
         let cost = self.config.reproduction.offspring_energy_cost;
@@ -793,13 +864,15 @@ impl Simulation {
             if bred[i] || !fertile(&self.agents[i]) {
                 continue;
             }
-            let partner_idx = perceptions[i]
-                .neighbors
-                .iter()
-                .filter(|n| crate::policy::adjacent(self.agents[i].position, n.position))
-                .find_map(|n| {
-                    self.id_to_index(n.id)
-                        .filter(|&j| !bred[j] && fertile(&self.agents[j]))
+            let position = self.agents[i].position;
+            let partner_idx = positions
+                .candidates(position, 1)
+                .into_iter()
+                .find(|&other| {
+                    !bred[other]
+                        && fertile(&self.agents[other])
+                        && crate::policy::adjacent(position, self.agents[other].position)
+                        && self.grid.connected(position, self.agents[other].position)
                 });
             let Some(j) = partner_idx else { continue };
             bred[i] = true;
@@ -813,6 +886,7 @@ impl Simulation {
                 .into_iter()
                 .map(|(dx, dy)| Position::new(p.x + dx, p.y + dy))
                 .filter(|c| c.x >= 0 && c.y >= 0 && c.x < w && c.y < h)
+                .filter(|cell| self.grid.connected(p, *cell))
                 .collect();
             let child_pos = if cells.is_empty() {
                 p
@@ -829,7 +903,7 @@ impl Simulation {
             );
 
             // Inherit traits from parents with per-trait mutation probability.
-            let mut inherited_traits = SmallVec::new();
+            let mut inherited_traits = SmallVec::<[AgentTrait; 8]>::new();
             for t in self.agents[i]
                 .traits
                 .iter()
@@ -849,8 +923,19 @@ impl Simulation {
                     *slot = AgentTrait::ALL[self.rng.gen_range_usize(0, AgentTrait::ALL.len())];
                 }
             }
-            child.traits = inherited_traits;
+            for inherited in inherited_traits {
+                if !child.has_trait(inherited) {
+                    child.traits.push(inherited);
+                }
+            }
             child.parents = Some([self.agents[i].id, self.agents[j].id]);
+            child.experience.generation = self.agents[i]
+                .experience
+                .generation
+                .max(self.agents[j].experience.generation)
+                + 1;
+            self.agents[i].experience.offspring += 1;
+            self.agents[j].experience.offspring += 1;
             child.social_copying_bias =
                 (self.agents[i].social_copying_bias + self.agents[j].social_copying_bias) * 0.5;
 
@@ -890,6 +975,7 @@ impl Simulation {
                     self.tick,
                 );
                 let event = Event::Recombination {
+                    variant: recombined.clone(),
                     tick: self.tick,
                     parents: (a.id, b.id),
                     child_meme: recombined.id,
@@ -912,6 +998,7 @@ impl Simulation {
                 tick: self.tick,
                 child: child_id,
                 parent: parent_id,
+                other_parent: self.agents[j].id,
                 inherited: inherited_memes,
             });
             // Child was already pushed into `self.agents` before inheritance.
@@ -953,16 +1040,8 @@ impl Simulation {
     }
 
     fn world_maintenance_phase(&mut self) {
-        let rate = self.config.food.regrowth_rate;
-        if rate <= 0.0 {
-            return;
-        }
-        let cells = (self.grid.width * self.grid.height) as usize;
-        for i in 0..cells {
-            if !self.grid.food[i] && self.rng.gen_bool(rate) {
-                self.grid.food[i] = true;
-            }
-        }
+        self.grid
+            .regrow(self.config.food.regrowth_rate, &mut self.rng);
     }
 
     fn emit_metrics_phase(

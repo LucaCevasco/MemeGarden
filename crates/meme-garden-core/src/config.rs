@@ -27,6 +27,7 @@ pub enum ConfigError {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SimConfig {
     pub world: WorldConfig,
     pub agents: AgentConfig,
@@ -45,12 +46,14 @@ pub struct SimConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldConfig {
     pub width: u32,
     pub height: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     pub count: u32,
     pub starting_energy: f32,
@@ -64,6 +67,7 @@ pub struct AgentConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FoodConfig {
     pub initial_density: f32,
     pub regrowth_rate: f32,
@@ -71,6 +75,7 @@ pub struct FoodConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScarcityConfig {
     /// `"low" | "mid" | "high" | "custom"`. `"custom"` leaves `food.*` untouched.
     #[serde(default = "default_scarcity_level")]
@@ -82,6 +87,7 @@ fn default_scarcity_level() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CognitionConfig {
     pub inventory_cap: u32,
     /// Energy each carried meme drains per tick per unit of transmissibility.
@@ -90,6 +96,7 @@ pub struct CognitionConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TransmissionConfig {
     pub base_rate: f32,
     pub social_copying_bias_mean: f32,
@@ -102,6 +109,7 @@ pub struct TransmissionConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MutationConfig {
     pub strength_jitter_max: f32,
     pub enum_swap_probability: f32,
@@ -121,6 +129,7 @@ fn default_rate_scale() -> f32 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConflictConfig {
     /// Fraction of contested acquires that become a recombination of the two
     /// conflicting memes instead of a straight reject/replace.
@@ -136,6 +145,7 @@ impl ConflictConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReproductionConfig {
     pub energy_threshold: f32,
     pub offspring_energy_cost: f32,
@@ -144,6 +154,7 @@ pub struct ReproductionConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AttackConfig {
     pub energy_cost_attacker: f32,
     pub energy_steal: f32,
@@ -151,6 +162,7 @@ pub struct AttackConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SharingConfig {
     pub share_threshold: f32,
     pub share_amount: f32,
@@ -167,17 +179,20 @@ fn default_share_recipient_multiplier() -> f32 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MemePoolConfig {
     pub seed: Vec<SeedMemeEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SeedMemeEntry {
     pub name: String,
     pub carrier_fraction: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RunConfig {
     pub seed: u64,
     pub horizon: u32,
@@ -233,10 +248,12 @@ impl SimConfig {
     pub fn with_override(&self, assignment: &str) -> Result<Self, ConfigError> {
         let bad = || ConfigError::BadOverride(assignment.to_string());
         let (path, raw) = assignment.split_once('=').ok_or_else(bad)?;
-        let value = toml::from_str::<toml::Table>(&format!("v = {}", raw.trim()))
-            .map_err(|_| bad())?
-            .remove("v")
-            .ok_or_else(bad)?;
+        let mut parsed =
+            toml::from_str::<toml::Table>(&format!("v = {}", raw.trim())).map_err(|_| bad())?;
+        if parsed.len() != 1 {
+            return Err(bad());
+        }
+        let value = parsed.remove("v").ok_or_else(bad)?;
         let mut doc = toml::Table::try_from(self)?;
         let mut keys = path.trim().split('.').peekable();
         let mut table = &mut doc;
@@ -272,6 +289,34 @@ impl SimConfig {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
+        let WorldConfig { width, height } = self.world;
+        positive_u32("world.width", width)?;
+        positive_u32("world.height", height)?;
+        if !matches!(width.checked_mul(height), Some(1..=1_048_576)) {
+            return Err(ConfigError::OutOfRange {
+                field: "world.width * world.height",
+                value: format!("{width} * {height}"),
+                expected: "at most 1,048,576 cells",
+            });
+        }
+        for (field, value) in [("world.width", width), ("world.height", height)] {
+            if value > u32::from(u16::MAX) - 2 {
+                return Err(ConfigError::OutOfRange {
+                    field,
+                    value: value.to_string(),
+                    expected: "at most 65,533 (u16 including the two border cells)",
+                });
+            }
+        }
+        positive_u32("agents.count", self.agents.count)?;
+        if self.agents.count > 2048 {
+            return Err(ConfigError::OutOfRange {
+                field: "agents.count",
+                value: self.agents.count.to_string(),
+                expected: "at most 2,048 initial agents (quadratic neighbor storage)",
+            });
+        }
+
         in_unit("food.initial_density", self.food.initial_density)?;
         in_unit("food.regrowth_rate", self.food.regrowth_rate)?;
         in_unit("transmission.base_rate", self.transmission.base_rate)?;
@@ -318,8 +363,28 @@ impl SimConfig {
         non_negative("mutation.rate_scale", self.mutation.rate_scale)?;
         non_negative("mutation.rate_jitter_max", self.mutation.rate_jitter_max)?;
         non_negative("cognition.contagion_cost", self.cognition.contagion_cost)?;
+        non_negative("agents.metabolism", self.agents.metabolism)?;
+        non_negative("food.energy_per_food", self.food.energy_per_food)?;
+        non_negative(
+            "reproduction.energy_threshold",
+            self.reproduction.energy_threshold,
+        )?;
+        non_negative(
+            "reproduction.offspring_energy_cost",
+            self.reproduction.offspring_energy_cost,
+        )?;
+        non_negative(
+            "attack.energy_cost_attacker",
+            self.attack.energy_cost_attacker,
+        )?;
+        non_negative("attack.energy_steal", self.attack.energy_steal)?;
+        non_negative("sharing.share_threshold", self.sharing.share_threshold)?;
+        non_negative("sharing.share_amount", self.sharing.share_amount)?;
+        non_negative(
+            "sharing.recipient_multiplier",
+            self.sharing.recipient_multiplier,
+        )?;
 
-        positive_u32("agents.count", self.agents.count)?;
         positive_u32("agents.max_age", self.agents.max_age)?;
         positive_u32("cognition.inventory_cap", self.cognition.inventory_cap)?;
         positive_u32("run.horizon", self.run.horizon)?;
@@ -350,18 +415,19 @@ impl SimConfig {
             }
         }
 
-        if self.agents.starting_energy <= 0.0 {
+        if !self.agents.starting_energy.is_finite() || self.agents.starting_energy <= 0.0 {
             return Err(ConfigError::OutOfRange {
                 field: "agents.starting_energy",
                 value: format!("{}", self.agents.starting_energy),
-                expected: "> 0.0",
+                expected: "> 0.0 finite",
             });
         }
-        if self.agents.max_energy < self.agents.starting_energy {
+        let max_summable_energy = f32::MAX / u32::MAX as f32;
+        if !(self.agents.starting_energy..=max_summable_energy).contains(&self.agents.max_energy) {
             return Err(ConfigError::OutOfRange {
                 field: "agents.max_energy",
                 value: format!("{}", self.agents.max_energy),
-                expected: ">= agents.starting_energy",
+                expected: ">= agents.starting_energy and finite when summed over u32::MAX agents",
             });
         }
 
@@ -433,6 +499,7 @@ fn positive_u32(field: &'static str, v: u32) -> Result<(), ConfigError> {
 // ----- Legacy adapter (Phase 2 transitional; removed in Phase 6 Polish) -----
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LegacySimConfig {
     world: WorldConfig,
     agents: LegacyAgentConfig,
@@ -442,6 +509,7 @@ struct LegacySimConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LegacyAgentConfig {
     count: u32,
     starting_energy: f32,
@@ -450,6 +518,7 @@ struct LegacyAgentConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LegacyFoodConfig {
     initial_density: f32,
     regrowth_rate: f32,
@@ -457,6 +526,7 @@ struct LegacyFoodConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LegacyMemeConfig {
     initial_carrier_fraction: f32,
     transmissibility: f32,
@@ -465,6 +535,7 @@ struct LegacyMemeConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LegacyRunConfig {
     seed: u64,
 }

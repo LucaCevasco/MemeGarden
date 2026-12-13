@@ -54,7 +54,7 @@ fn headless_writes_required_artifacts() {
     reader.read_line(&mut first).unwrap();
     let v: serde_json::Value = serde_json::from_str(first.trim()).unwrap();
     assert_eq!(v.get("kind").and_then(|x| x.as_str()), Some("header"));
-    assert_eq!(v.get("schema_version").and_then(|x| x.as_u64()), Some(3));
+    assert_eq!(v.get("schema_version").and_then(|x| x.as_u64()), Some(4));
     assert_eq!(
         v.get("run_id").and_then(|x| x.as_str()),
         Some(run_id.as_str())
@@ -70,6 +70,69 @@ fn headless_writes_required_artifacts() {
 
     // Cleanup so we don't leak run dirs between test runs.
     let _ = std::fs::remove_dir_all(&run_dir);
+}
+
+#[test]
+fn invalid_horizons_and_run_ids_leave_no_artifacts() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = workspace_root().join("configs/default.toml");
+    let absolute = temp.path().join("outside");
+    for (ticks, run_id) in [
+        ("0", "zero"),
+        ("1", ""),
+        ("1", "."),
+        ("1", ".."),
+        ("1", "../outside"),
+        ("1", "nested/name"),
+        ("1", "name/"),
+        ("1", r"..\outside"),
+        ("1", absolute.to_str().unwrap()),
+    ] {
+        let output = Command::new(cargo_bin())
+            .current_dir(temp.path())
+            .args(["headless", "--config"])
+            .arg(&config)
+            .args(["--ticks", ticks, "--run-id", run_id])
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "accepted {run_id:?} with {ticks} ticks"
+        );
+        assert!(!temp.path().join("runs").exists());
+        assert!(!absolute.exists());
+    }
+}
+
+#[test]
+fn a_run_is_exclusive_and_its_resolved_config_replays() {
+    let temp = tempfile::tempdir().unwrap();
+    let preset = workspace_root().join("configs/presets/cooperation-vs-selfish-mid.toml");
+    let run = |config: &std::path::Path, id: &str| {
+        Command::new(cargo_bin())
+            .current_dir(temp.path())
+            .args(["headless", "--config"])
+            .arg(config)
+            .args(["--ticks", "8", "--run-id", id])
+            .output()
+            .unwrap()
+    };
+    assert!(run(&preset, "original").status.success());
+    let original = temp.path().join("runs/original");
+    let csv = std::fs::read(original.join("summary.csv")).unwrap();
+    assert!(
+        !run(&workspace_root().join("configs/default.toml"), "original")
+            .status
+            .success()
+    );
+    assert_eq!(std::fs::read(original.join("summary.csv")).unwrap(), csv);
+    assert!(run(&original.join("config.toml"), "replay")
+        .status
+        .success());
+    assert_eq!(
+        std::fs::read(temp.path().join("runs/replay/summary.csv")).unwrap(),
+        csv
+    );
 }
 
 #[test]

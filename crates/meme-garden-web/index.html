@@ -1,28 +1,86 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Meme Garden</title>
-    <link data-trunk rel="rust" data-bin="meme-garden-web" />
-    <style>
-      html, body {
-        margin: 0;
-        height: 100%;
-        background: #0b0e0b;
-        color: #d8dcd8;
-        overflow: hidden;
-      }
-      /* ratzilla draws each terminal row as a <pre>; browsers give <pre> a
-         vertical margin that would double the row height. */
-      #grid pre {
-        margin: 0;
-      }
-      body {
-        font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
-        font-size: 14px;
-      }
-    </style>
-  </head>
-  <body></body>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Meme Garden · Cultural evolution microscope</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%2375ebbe'/%3E%3C/svg%3E" />
+  <link data-trunk rel="rust" data-bin="meme-garden-web" data-bindgen-target="web" />
+  <link data-trunk rel="copy-dir" href="assets" />
+  <link rel="stylesheet" href="assets/garden.css" />
+  <script type="module" src="assets/garden.js"></script>
+</head>
+<body>
+  <header>
+    <h1><svg viewBox="0 0 38 38" width="38" height="38" aria-hidden="true">
+      <circle cx="19" cy="19" r="17" fill="none" stroke="currentColor"/>
+      <path fill="currentColor" d="M19 29C18 16 21 9 30 9Q30 20 21 21L20 29ZM18 24Q7 23 8 13Q18 14 18 24Z"/>
+    </svg>Meme Garden</h1>
+    <form id="setup">
+      <select id="preset" aria-label="World preset">
+        <option>Low scarcity</option><option>Medium scarcity</option><option>High scarcity</option>
+        <option selected>Parasitic memes</option><option>No memes</option>
+      </select>
+      <label>Seed <input id="seed" type="number" required min="0" max="4294967295" value="3" /></label>
+      <button type="submit">↻ Restart</button>
+    </form>
+  </header>
+  <p id="status" role="status">Preparing the microscope…</p>
+  <main hidden>
+    <section id="stage">
+      <nav>
+        <button id="world" aria-pressed="true">World</button>
+        <button id="tree" aria-pressed="false">Meme tree</button>
+        <div class="spacer"></div>
+        <select id="scenario" aria-label="Change to test from this step">
+          <option value="drought">½ food regrowth</option><option value="vertical">No horizontal spread</option>
+          <option value="reward">2× sharing reward</option><option value="seasons">Wet &amp; dry seasons</option>
+          <option value="river">River &amp; moving oasis</option>
+          <option value="innovation">Learn from experience</option>
+        </select>
+        <button id="fork">⑂ Fork</button>
+      </nav>
+      <div class="toolbar" id="playback">
+        <button id="play" class="primary" title="Space">▶ Play</button>
+        <button id="step" title="Advance one step">Step +1</button>
+        <select id="speed" aria-label="Steps per second"><option>1</option><option selected>10</option><option>30</option><option>100</option></select><small>/s</small>
+        <span class="spacer"></span><strong id="clock"></strong>
+        <select id="events" aria-label="Jump to landmark"></select>
+        <button id="skip">+100 steps</button>
+      </div>
+      <div id="field">
+        <div id="stats"></div>
+        <div id="maps">
+          <figure><figcaption id="baseLabel" hidden>Original</figcaption><canvas id="map" tabindex="0" aria-label="Original world. Tab here and use arrows to cycle agents."></canvas></figure>
+          <figure id="other" hidden><figcaption id="otherLabel"></figcaption><canvas id="alternate" aria-label="Alternate world"></canvas></figure>
+        </div>
+        <div class="toolbar">
+          <select id="layer" aria-label="Map layer">
+            <option>Memes</option><option>Energy</option><option>Food</option><option>Genealogy</option>
+            <option>Trust</option><option>Transmission</option><option>Fitness</option><option>Conflict</option>
+          </select>
+          <div id="legend"></div>
+          <button id="zoomOut" aria-label="Zoom out">−</button><button id="fit" title="Fit world">1×</button><button id="zoomIn" aria-label="Zoom in">+</button>
+        </div>
+        <div id="highlight" hidden></div>
+        <div id="comparison" hidden></div>
+      </div>
+      <div id="family" hidden>
+        <div class="toolbar"><strong>Variant ancestry</strong><span class="spacer"></span><input type="search" id="find" placeholder="Rule or #ID" aria-label="Search variants"><select id="scope" aria-label="Variant filter"><option>All</option><option>Living</option><option>Extinct</option><option>Fusions</option></select></div>
+        <div id="pedigree"></div>
+        <div id="directory"></div>
+      </div>
+      <div id="time">
+        <canvas id="chart" aria-label="History of population, cooperative and aggressive carriers"></canvas>
+        <input id="scrub" type="range" min="0" value="0" aria-label="Seek to step" />
+        <div class="toolbar"><small id="hint">Click an organism · drag to pan · scroll to zoom</small></div>
+      </div>
+    </section>
+    <aside>
+      <div class="toolbar"><strong id="subject">Inspector</strong><span class="spacer"></span><button id="follow" aria-pressed="false">Follow</button></div>
+      <div id="details"></div>
+      <div id="story"></div>
+    </aside>
+  </main>
+</body>
 </html>

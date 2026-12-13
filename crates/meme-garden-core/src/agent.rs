@@ -53,6 +53,18 @@ impl AgentTrait {
 
 pub type TrustMap = SmallVec<[(AgentId, f32); 8]>;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Experience {
+    pub generation: u32,
+    pub shares: u32,
+    pub attacks: u32,
+    pub offspring: u32,
+    pub spreads: u32,
+    pub last_helper: Option<AgentId>,
+    pub last_attacker: Option<AgentId>,
+    pub last_teacher: Option<AgentId>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Agent {
     pub id: AgentId,
@@ -67,6 +79,12 @@ pub struct Agent {
     pub parents: Option<[AgentId; 2]>,
     /// What the agent did on the most recent tick it was alive.
     pub last_action: crate::action::Action,
+    #[serde(default)]
+    pub last_decision: Option<crate::policy::Decision>,
+    #[serde(default)]
+    pub action_succeeded: bool,
+    #[serde(default)]
+    pub experience: Experience,
     pub trust: TrustMap,
     pub inventory: Vec<Meme>,
 }
@@ -84,6 +102,9 @@ impl Agent {
             last_attacked_tick: None,
             parents: None,
             last_action: crate::action::Action::Idle,
+            last_decision: None,
+            action_succeeded: false,
+            experience: Experience::default(),
             trust: TrustMap::new(),
             inventory: Vec::new(),
         }

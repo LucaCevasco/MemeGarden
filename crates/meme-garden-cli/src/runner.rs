@@ -69,34 +69,13 @@ fn is_leap(y: u32) -> bool {
     (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 }
 
-/// Run the simulation through `horizon` ticks, emitting a Header event first,
-/// then writing every emitted event and per-tick summary row to `writer`.
-pub fn run_to_horizon(
-    sim: &mut Simulation,
-    writer: &mut RunWriter,
-    horizon: u32,
-    run_id: &str,
-) -> Result<()> {
-    sim.emit_header(run_id.to_string());
-    for e in &sim.events_drain() {
-        writer.write_event(e)?;
-    }
-    let mut ticks_done = 0u32;
-    while ticks_done < horizon {
-        let m = sim.step();
-        let events = sim.events_drain();
-        // Order: events emitted during the tick, then the tick aggregate is the
-        // last record in that batch. Our emit_metrics_phase pushes Event::Tick
-        // already, so we just write events as-is.
-        for e in &events {
-            writer.write_event(e)?;
-        }
-        writer.write_summary_row(&m)?;
-        // Stop-on-extinction short circuit.
-        if sim.config().run.stop_on_extinction && m.alive == 0 {
+pub fn run_to_horizon(sim: &mut Simulation, writer: &mut RunWriter) -> Result<()> {
+    for _ in 0..sim.config().run.horizon {
+        let metrics = sim.step();
+        writer.write_step(&metrics, &sim.events_drain())?;
+        if sim.config().run.stop_on_extinction && metrics.alive == 0 {
             break;
         }
-        ticks_done += 1;
     }
     Ok(())
 }
